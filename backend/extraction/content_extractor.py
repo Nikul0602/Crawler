@@ -7,6 +7,7 @@ lists, tables, images, videos, and links.
 """
 
 import logging
+import re
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
@@ -18,6 +19,22 @@ logger = logging.getLogger(__name__)
 
 # Tags whose text we strip entirely (nav/footer kept — they have useful links)
 _STRIP_TAGS = {"script", "style", "noscript", "svg", "path"}
+
+# F3 — SPA loading-shell detection signals
+# Any page with very few words AND one of these strings is a JS loading placeholder
+_SPA_SHELL_SIGNALS = [
+    # Next.js RSC bootstrap marker (present in ALL Next.js 13+ pages)
+    "self.__next_f",
+    # React root with nothing rendered yet
+    '<div id="root"></div>',
+    '<div id="__next"></div>',
+    # Nuxt.js loading placeholder
+    '<div id="__nuxt"></div>',
+    # Angular bootstrap element with no content
+    "<app-root></app-root>",
+    # Gatsby SSR placeholder
+    "gatsby-ssr-html-placeholder",
+]
 
 
 class ContentExtractor:
@@ -102,24 +119,54 @@ class ContentExtractor:
         """
         Parse headings, paragraphs, lists, and links from markdown text.
 
-        Used as a fallback when HTML is not available (e.g., Jina Reader
-        responses). Tables, images, and videos are left empty.
-        """
-        import re as _re
+        F6: Also parses Jina Reader's metadata header block:
+            Title: <page title>
+            URL Source: <url>
+            Published Time: <date>
+            Description: <desc>
+            ---
 
+        Used as a fallback when HTML is not available.
+        Tables, images, and videos are left empty (Jina strips images by default).
+        """
         headings: dict[str, list[str]] = {}
         paragraphs: list[str] = []
         current_list: list[str] = []
         all_lists: list[list[str]] = []
 
+        # F6: Parse Jina Reader / r.jina.ai metadata header.
+        # Jina prefixes its markdown responses with key: value lines
+        # followed by a "---" separator before the actual page content.
+        in_header = True  # assume we're in the header until we hit "---"
+
         for line in md.splitlines():
             stripped = line.strip()
 
+            # "---" ends the Jina header block
+            if in_header and stripped == "---":
+                in_header = False
+                continue
+
+            # Parse Jina header key: value pairs
+            if in_header and ":" in stripped:
+                key, _, value = stripped.partition(":")
+                key_lower = key.strip().lower()
+                value = value.strip()
+                if key_lower == "title" and value and not page.page_title:
+                    page.page_title = value
+                elif key_lower == "description" and value and not page.meta_description:
+                    page.meta_description = value
+                # Skip other header fields (URL Source, Published Time, etc.)
+                continue
+            else:
+                # Any non-kv line also ends the header if we haven't hit "---"
+                in_header = False
+
             # Headings: # H1, ## H2, etc.
-            heading_match = _re.match(r'^(#{1,6})\s+(.+)$', stripped)
+            heading_match = re.match(r'^(#{1,6})\s+(.+)$', stripped)
             if heading_match:
                 level = len(heading_match.group(1))
-                text = heading_match.group(2).strip()
+                text = re.sub(r" {2,}", " ", heading_match.group(2)).strip()
                 if text:
                     key = f"h{min(level, 6)}"
                     headings.setdefault(key, []).append(text)
@@ -157,12 +204,16 @@ class ContentExtractor:
         # Links from markdown — reuse multi-strategy extractor
         page.internal_links, page.external_links = extract_all_links("", url, md)
 
-        # Raw text + word count
-        page.raw_text = md
-        page.word_count = len(md.split())
+        # Raw text + word count.
+        # Exclude the Jina header section from word count to avoid inflating it.
+        body_start = md.find("\n---\n")
+        body_md = md[body_start + 5:] if body_start != -1 else md
+        page.raw_text = body_md
+        page.word_count = len(body_md.split())
 
         logger.debug(
-            f"[extract/md] {url} → {page.word_count} words from markdown fallback"
+            f"[extract/md] {url} → {page.word_count} words from markdown fallback "
+            f"(title={bool(page.page_title)})"
         )
 
         return page
@@ -182,25 +233,37 @@ class ContentExtractor:
 
     @staticmethod
     def _extract_headings(soup: BeautifulSoup) -> dict[str, list[str]]:
-        """Extract h1–h6 headings."""
+        """Extract h1–h6 headings.
+
+        F2: Uses separator=" " so sibling inline elements (React/Vue/Angular
+        component boundaries) don't merge into concatenated words like
+        "WhyArcbizz?" instead of "Why Arcbizz?".
+        """
         headings: dict[str, list[str]] = {}
         for level in range(1, 7):
             tag_name = f"h{level}"
-            found = [
-                h.get_text(strip=True)
-                for h in soup.find_all(tag_name)
-                if h.get_text(strip=True)
-            ]
+            found = []
+            for h in soup.find_all(tag_name):
+                # separator=" " prevents sibling-node text concatenation
+                text = h.get_text(separator=" ", strip=True)
+                # Collapse any double-spaces that separator injection creates
+                text = re.sub(r" {2,}", " ", text).strip()
+                if text:
+                    found.append(text)
             if found:
                 headings[tag_name] = found
         return headings
 
     @staticmethod
     def _extract_paragraphs(soup: BeautifulSoup) -> list[str]:
-        """Extract non-empty paragraph text."""
+        """Extract non-empty paragraph text.
+
+        F2: Uses separator=" " for the same reason as _extract_headings.
+        """
         paragraphs = []
         for p in soup.find_all("p"):
-            text = p.get_text(strip=True)
+            text = p.get_text(separator=" ", strip=True)
+            text = re.sub(r" {2,}", " ", text).strip()
             if text and len(text) > 20:  # skip tiny fragments
                 paragraphs.append(text)
         return paragraphs
@@ -328,9 +391,32 @@ class ContentExtractor:
 
     @staticmethod
     def _extract_raw_text(soup: BeautifulSoup) -> str:
-        """Extract clean visible text from the page."""
-        text = soup.get_text(separator="\n", strip=True)
+        """Extract clean visible text from the page.
+
+        F2: Uses separator=" " so inline elements on React/Vue/Angular sites
+        don't merge adjacent text nodes into concatenated words.
+        """
+        # separator=" " prevents word merging across sibling elements
+        text = soup.get_text(separator=" ", strip=True)
+        # Collapse multiple spaces (artifacts of the separator) to single space
+        text = re.sub(r"[ \t]{2,}", " ", text)
         # Collapse multiple blank lines
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         return "\n".join(lines)
 
+    @staticmethod
+    def is_spa_shell(html: str, word_count: int) -> bool:
+        """F3: Detect if the HTML is a bare SPA loading shell with no real content.
+
+        Returns True when the page has very few visible words AND contains
+        known SPA bootstrap signals — indicating the JS framework hasn't
+        hydrated yet (i.e., a non-browser stage fetched the raw server HTML).
+
+        Affected frameworks: Next.js 13+ (App Router), Nuxt 3, Angular,
+        Create React App, Gatsby.
+        """
+        if word_count > 80:
+            # Enough words present — not a bare shell
+            return False
+        html_lower = (html or "").lower()
+        return any(signal.lower() in html_lower for signal in _SPA_SHELL_SIGNALS)

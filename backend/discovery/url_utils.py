@@ -38,6 +38,30 @@ _NOISE_PARAMS = frozenset({
     "sort", "order", "filter", "view",
 })
 
+# ── No-fetch path segments (F1 fix) ──────────────────────────────────
+# URLs matching these path segments are DISCOVERED (stored in seen-set,
+# appear in Site Structure) but NEVER fetched as content pages.
+# They return binary data (images, JS bundles, fonts) not HTML.
+# Kept separate from should_exclude() so queue admission logic is unchanged.
+_NO_FETCH_PATH_SEGMENTS = frozenset({
+    # Next.js image optimization API (returns resized PNG/WebP)
+    "/_next/image",
+    # Next.js compiled static assets (JS chunks, CSS, fonts)
+    "/_next/static",
+    # Cloudflare image resizing service
+    "/cdn-cgi/image",
+    "/cdn-cgi/mirage",
+    # Nuxt.js image optimizer
+    "/_ipx/",
+    # Gatsby image pipeline
+    "/_gatsby/",
+    # Open Graph / social image generators (return PNG/JPG at runtime)
+    "/api/og",
+    "/api/opengraph",
+    "/api/thumbnail",
+    "/api/screenshot",
+})
+
 
 # ── Public API ───────────────────────────────────────────────────────
 
@@ -202,3 +226,34 @@ def classify_url_priority(url: str) -> int:
     else:
         return 3
 
+
+def is_no_fetch_url(url: str) -> bool:
+    """
+    Return True if this URL should be DISCOVERED but NOT fetched as a page.
+
+    These are valid internal URLs (part of the site's structure) but they
+    return binary data (images, JS bundles, fonts) rather than HTML pages.
+    Recording them in the seen-set preserves complete site structure;
+    skipping the fetch avoids wasting crawl budget on non-content responses.
+
+    This is intentionally separate from should_exclude() — the URL still
+    enters the seen-set and appears in the site structure output, it just
+    never goes through the 6-stage crawl pipeline.
+
+    Examples that return True:
+        https://example.com/_next/image?url=...&w=384&q=75
+        https://example.com/_next/static/chunks/main.js
+        https://example.com/cdn-cgi/image/width=800/photo.jpg
+        https://example.com/_ipx/w_800/hero.png
+        https://example.com/api/og?title=Hello
+    """
+    if not url:
+        return False
+    parsed = urlparse(url.lower())
+    path = parsed.path
+    for segment in _NO_FETCH_PATH_SEGMENTS:
+        # Use prefix matching so only genuine asset path prefixes are matched,
+        # not arbitrary substrings within unrelated paths.
+        if path == segment.rstrip("/") or path.startswith(segment):
+            return True
+    return False

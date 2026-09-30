@@ -50,11 +50,53 @@ _SOCIAL_PATTERNS: dict[str, re.Pattern] = {
     "tiktok":    re.compile(r"https?://(?:www\.)?tiktok\.com/@[\w.\-]+", re.I),
 }
 
-# Emails to exclude (common false positives)
+# Emails to exclude (common false positives from known junk domains)
 _JUNK_EMAIL_DOMAINS = frozenset({
     "example.com", "example.org", "test.com",
     "sentry.io", "wixpress.com", "w3.org",
     "schema.org", "googleapis.com", "gravatar.com",
+    "beispiel.de",  # German placeholder domain
+})
+
+# Extensions that appear in filename-as-email false positives
+# e.g. "logo@2x.webp", "icon@3x.png"
+_EMAIL_ASSET_EXTENSIONS = frozenset({
+    ".png", ".jpg", ".jpeg", ".webp", ".gif",
+    ".svg", ".ico", ".bmp", ".woff", ".woff2",
+    ".js", ".css", ".map",
+})
+
+# Max TLD length: longest real TLDs are 6 chars (.museum, .travel).
+# Anything longer (e.g. "desupport" from "hello@site.desupport") is junk.
+_MAX_TLD_LENGTH = 8
+
+# Street type keywords (English + German) for address regex
+_STREET_TYPES = (
+    r"Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Lane|Ln\.?|"
+    r"Drive|Dr\.?|Boulevard|Blvd\.?|Way|Place|Pl\.?|"
+    r"Suite|Ste\.?|Floor|Fl\.?|"
+    # German
+    r"Stra\u00dfe|Str\.?|Weg|Platz|Allee|Gasse"
+)
+
+# Plain-text address regex: street number + capitalized name + type keyword
+# Stops at sentence-ending punctuation so blog text doesn't get matched
+_ADDRESS_RE = re.compile(
+    r'(?<!\d)'                              # not preceded by a digit
+    r'\b(\d{1,5})\s+'                       # street number: 1-5 digits only
+    r'([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3})\s+'  # 1-4 capitalized words
+    r'(' + _STREET_TYPES + r')\b'          # street type keyword
+    r'[^.!?\n]{0,100}',                    # up to 100 chars, stop at sentence end
+    re.I
+)
+
+# Words that strongly indicate a false-positive address match
+_ADDR_FP_WORDS = frozenset({
+    "jobs", "stelle", "stellen", "listing", "stand", "data", "analyst",
+    "engineer", "developer", "manager", "including", "roles", "companies",
+    "erfasste", "anzeigen", "currently", "open", "reported", "since",
+    "found", "results", "items", "available", "shows", "indicates",
+    "making", "leading", "closing", "accounts",
 })
 
 
@@ -95,8 +137,16 @@ def extract_contact_info(
     for match in _EMAIL_RE.finditer(combined_text):
         email = match.group(0).lower().rstrip(".")
         domain = email.split("@")[1] if "@" in email else ""
-        if domain not in _JUNK_EMAIL_DOMAINS:
-            emails.add(email)
+
+        # Skip known junk domains
+        if domain in _JUNK_EMAIL_DOMAINS:
+            continue
+
+        # F5: Multi-layer email validation
+        if not _is_valid_email(email):
+            continue
+
+        emails.add(email)
     result["emails"] = sorted(emails)
 
     # ── Phones — STRICT extraction ──
@@ -140,19 +190,12 @@ def extract_contact_info(
                     seen_addresses.add(normalized)
                     addresses.append(normalized)
 
-    # Strategy 2: Conservative plain-text regex (requires street number + type keyword)
-    _ADDRESS_RE = re.compile(
-        r'\b\d+[\s,]+[\w\s]+'
-        r'(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|'
-        r'Boulevard|Blvd|Way|Place|Pl|Suite|Ste|Floor|Fl)\b'
-        r'[\w\s,\.]*(?:,\s*[\w\s]+){1,3}',
-        re.I
-    )
+    # Strategy 2: F4 — tighter plain-text regex with false-positive guard
     visible_for_addr = raw_text or ""
     if visible_for_addr:
         for match in _ADDRESS_RE.finditer(visible_for_addr):
             addr = match.group(0).strip()
-            if len(addr) > 15 and addr not in seen_addresses:
+            if _is_valid_address(addr) and addr not in seen_addresses:
                 seen_addresses.add(addr)
                 addresses.append(addr)
 
@@ -168,3 +211,70 @@ def extract_contact_info(
 
     return result
 
+
+# ── Private validation helpers ─────────────────────────────────────────────────
+
+def _is_valid_email(email: str) -> bool:
+    """
+    F5: Multi-layer email validation beyond the basic regex.
+
+    Catches false positives from:
+    - Image filename @ suffixes ("logo@2x.webp", "icon@3x.png")
+    - Truncated/concatenated TLDs ("hello@kariyan.desupport")
+    - Single-char local parts ("e@i.mq")
+    - Placeholder emails ("name@beispiel.de" caught by domain blocklist)
+    """
+    if not email or "@" not in email:
+        return False
+
+    local, _, domain = email.partition("@")
+
+    # Local part must be at least 2 meaningful chars
+    if len(local) < 2:
+        return False
+
+    # Domain must have at least one dot
+    if "." not in domain:
+        return False
+
+    # TLD must be 2–8 chars (longest real TLDs: .museum = 6, .travel = 6)
+    tld = domain.rsplit(".", 1)[-1]
+    if not (2 <= len(tld) <= _MAX_TLD_LENGTH):
+        return False
+
+    # Domain part must be at least 4 chars total (e.g. "x.de" is OK, "@.x" is not)
+    if len(domain) < 4:
+        return False
+
+    # Reject if the email string ends with an image/asset extension
+    # Catches: "logo@2x.webp", "font@1x.woff2"
+    for ext in _EMAIL_ASSET_EXTENSIONS:
+        if email.endswith(ext):
+            return False
+        if ext in domain:
+            return False
+
+    return True
+
+
+def _is_valid_address(addr: str) -> bool:
+    """
+    F4: Validate that a regex-matched string is likely a real physical address.
+
+    Rejects:
+    - Too short or too long strings
+    - Strings containing job/statistics vocabulary (kariyan.de false positives)
+    - Strings that are clearly sentence fragments
+    """
+    _MIN_LEN = 12
+    _MAX_LEN = 200  # addresses beyond 200 chars are almost certainly false positives
+
+    if not (_MIN_LEN <= len(addr) <= _MAX_LEN):
+        return False
+
+    # Reject if any false-positive indicator word is present
+    words_lower = set(addr.lower().split())
+    if words_lower & _ADDR_FP_WORDS:
+        return False
+
+    return True

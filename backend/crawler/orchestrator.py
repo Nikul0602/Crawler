@@ -26,6 +26,7 @@ from backend.discovery.url_utils import (
     normalize_url,
     extract_base_domain,
     classify_url_priority,
+    is_no_fetch_url,
 )
 from backend.extraction.content_extractor import ContentExtractor
 from backend.extraction.contact_extractor import extract_contact_info
@@ -348,6 +349,14 @@ class CrawlOrchestrator:
                 # Robots check — skip without rate-limiting delay
                 if self._robots and not self._robots.is_allowed(entry.url):
                     logger.debug(f"[robots] 🚫 Blocked by robots.txt: {entry.url}")
+                    self._queue.mark_done()
+                    continue
+
+                # No-fetch guard — binary asset URLs (image optimizers, JS bundles)
+                # are kept in the seen-set for site structure but must never enter
+                # the page-fetch pipeline.  Mark done to balance queue accounting.
+                if is_no_fetch_url(entry.url):
+                    logger.debug(f"[no-fetch] Skipping binary asset URL: {entry.url}")
                     self._queue.mark_done()
                     continue
 
