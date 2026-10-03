@@ -95,13 +95,18 @@ document.addEventListener('DOMContentLoaded', () => {
         // In a real scenario, this might route back to dashboard root or close a tab
     });
 
+    const RECENT_CRAWLS_LIMIT = 5;
+
     // Fetch and render tasks
     async function fetchTasks() {
         try {
             const res = await fetch('/api/tasks');
-            const tasks = await res.json();
-            renderTable(tasks);
-            updateStats(tasks);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            const tasks = Array.isArray(data) ? data : [];  // newest first
+            updateStats(tasks);                                // stats from ALL tasks
+            tasks.forEach(checkAndNotify);                     // notify for ALL tasks
+            renderTable(tasks.slice(0, RECENT_CRAWLS_LIMIT));  // table: 5 most recent
         } catch (error) {
             console.error('Failed to fetch tasks:', error);
         }
@@ -119,8 +124,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const tr = document.createElement('tr');
             
             // Format name (just hostname)
-            let hostname = task.url;
-            try { hostname = new URL(task.url).hostname; } catch (e) {}
+            const rawUrl = String(task.url || '');
+            let hostname = rawUrl;
+            try { hostname = new URL(rawUrl).hostname || rawUrl; } catch (e) {}
             const initial = hostname.charAt(0).toUpperCase();
 
             // Status rendering
@@ -131,7 +137,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (task.status === 'Failed') { statusClass = 'status-failed'; colorVar = 'var(--accent-red)'; }
 
             // Progress rendering
-            let progress = task.progress || 0;
+            let progress = Number(task.progress) || 0;
             if (task.status === 'Completed') progress = 100;
             
             // Time rendering
@@ -140,24 +146,22 @@ document.addEventListener('DOMContentLoaded', () => {
             const timeStr = started.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
             
             let duration = task.duration || '--:--';
-            
-            // Check for completion notification trigger
-            checkAndNotify(task);
+            const shortUrl = rawUrl.length > 30 ? rawUrl.substring(0,30)+'...' : rawUrl;
 
             tr.innerHTML = `
                 <td>
                     <div class="crawl-name-cell">
-                        <div class="crawl-avatar" style="background-color: ${colorVar}">${initial}</div>
+                        <div class="crawl-avatar" style="background-color: ${colorVar}">${escapeHtml(initial)}</div>
                         <div class="crawl-details">
-                            <span class="crawl-title">${hostname}</span>
-                            <span class="crawl-url">${task.url.length > 30 ? task.url.substring(0,30)+'...' : task.url}</span>
+                            <span class="crawl-title">${escapeHtml(hostname)}</span>
+                            <span class="crawl-url" title="${escapeHtml(rawUrl)}">${escapeHtml(shortUrl)}</span>
                         </div>
                     </div>
                 </td>
                 <td>
                     <div class="status-badge ${statusClass}">
                         <div class="status-dot"></div>
-                        ${task.status}
+                        ${escapeHtml(task.status)}
                     </div>
                 </td>
                 <td class="td-progress">
@@ -168,14 +172,14 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div class="table-progress-fill" style="width: ${progress}%; background-color: ${colorVar}"></div>
                     </div>
                 </td>
-                <td>${task.pages_crawled || 0}</td>
+                <td>${Number(task.pages_crawled) || 0}</td>
                 <td>
                     <div class="crawl-details">
-                        <span>${timeAgo}</span>
-                        <span class="crawl-url">${timeStr}</span>
+                        <span>${escapeHtml(timeAgo)}</span>
+                        <span class="crawl-url">${escapeHtml(timeStr)}</span>
                     </div>
                 </td>
-                <td>${duration}</td>
+                <td>${escapeHtml(duration)}</td>
                 <td>
                     <div class="table-actions">
                         <button class="action-btn" title="View Logs"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg></button>
@@ -199,7 +203,7 @@ document.addEventListener('DOMContentLoaded', () => {
         tasks.forEach(t => {
             totalPages += (t.pages_crawled || 0);
             if (t.status === 'Completed') successCount++;
-            if (t.status === 'Running' || t.status === 'Queued') activeCount++;
+            if (t.status === 'Running' || t.status === 'Queued' || t.status === 'CancellationRequested') activeCount++;
             
             if (t.status === 'Completed' && t.duration) {
                 // parse mm:ss

@@ -383,6 +383,7 @@
         </main>
     </div>
 
+    <script src="/static/scripts/utils.js"></script>
     <script>
     // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -449,10 +450,21 @@
 
     // ── Fetch ─────────────────────────────────────────────────────────────────
 
+    // Strict visibility rule: manual tasks, tasks of ACTIVE schedules and
+    // orphaned tasks (schedule deleted) are shown. Tasks whose schedule is
+    // paused are hidden until the schedule is resumed.
+    function isVisibleOnCrawls(task) {
+        return !task.schedule_id
+            || task.schedule_enabled === true
+            || task.schedule_state === 'orphaned';
+    }
+
     async function fetchAndRender() {
         try {
             const res   = await fetch('/api/tasks');
-            allTasks    = await res.json();
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data  = await res.json();
+            allTasks    = (Array.isArray(data) ? data : []).filter(isVisibleOnCrawls);
         } catch (err) {
             console.error('Failed to fetch tasks:', err);
         }
@@ -499,20 +511,22 @@
 
         // Filter
         let tasks = allTasks.filter(t => {
+            const url = String(t.url || '');
             const matchesFilter = activeFilter === 'all' || t.status === activeFilter;
             const matchesSearch = !searchQuery ||
-                t.url.toLowerCase().includes(searchQuery) ||
-                getHostname(t.url).toLowerCase().includes(searchQuery);
+                url.toLowerCase().includes(searchQuery) ||
+                String(getHostname(url)).toLowerCase().includes(searchQuery);
             return matchesFilter && matchesSearch;
         });
 
         // Sort
         tasks = tasks.slice().sort((a, b) => {
-            if (sortMode === 'oldest')     return a.started_at.localeCompare(b.started_at);
+            const aStart = a.started_at || '', bStart = b.started_at || '';
+            if (sortMode === 'oldest')     return aStart.localeCompare(bStart);
             if (sortMode === 'pages-desc') return (b.pages_crawled || 0) - (a.pages_crawled || 0);
             if (sortMode === 'pages-asc')  return (a.pages_crawled || 0) - (b.pages_crawled || 0);
             // newest (default)
-            return b.started_at.localeCompare(a.started_at);
+            return bStart.localeCompare(aStart);
         });
 
         if (tasks.length === 0) {
@@ -532,25 +546,31 @@
         }
 
         tasks.forEach(task => {
-            const hostname  = getHostname(task.url);
+            const rawUrl    = String(task.url || '');
+            const hostname  = String(getHostname(rawUrl) || '');
             const initial   = hostname.charAt(0).toUpperCase();
             const color     = avatarColor(task.status);
             const sc        = statusClass(task.status);
-            const progress  = task.status === 'Completed' ? 100 : (task.progress || 0);
+            const progress  = task.status === 'Completed' ? 100 : (Number(task.progress) || 0);
             const started   = new Date(task.started_at);
             const timeAgo   = formatTimeAgo(started);
             const timeStr   = started.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             const duration  = task.duration || '—';
-            const fullUrl   = task.url.length > 35 ? task.url.substring(0, 35) + '…' : task.url;
+            const fullUrl   = rawUrl.length > 35 ? rawUrl.substring(0, 35) + '…' : rawUrl;
 
             // Error badge (only when failed and error exists)
             const errorBadge = (task.status === 'Failed' && task.error)
-                ? `<span class="error-tag" title="${task.error.replace(/"/g, '&quot;')}">${task.error}</span>`
+                ? `<span class="error-tag" title="${escapeHtml(task.error)}">${escapeHtml(task.error)}</span>`
                 : '';
+
+            // Mode: scheduled vs manual (orphaned = schedule was deleted)
+            const modeLabel = task.schedule_id
+                ? `<span class="sched-tag" title="${task.schedule_state === 'orphaned' ? 'Schedule deleted' : 'Started by a schedule'}">${task.schedule_state === 'orphaned' ? 'scheduled (deleted)' : 'scheduled'}</span>`
+                : `<span style="font-size:12px; color:var(--text-muted);">manual</span>`;
 
             const tr = document.createElement('tr');
             const cancelAction = (task.status === 'Running' || task.status === 'Queued' || task.status === 'CancellationRequested')
-                ? `<button class="action-btn cancel-task-btn" data-task-id="${task.id}" title="Cancel Crawl" ${task.status === 'CancellationRequested' ? 'disabled' : ''}>
+                ? `<button class="action-btn cancel-task-btn" title="Cancel Crawl" ${task.status === 'CancellationRequested' ? 'disabled' : ''}>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="18" y1="6" x2="6" y2="18"></line></svg>
                    </button>`
                 : '';
@@ -558,17 +578,17 @@
             tr.innerHTML = `
                 <td>
                     <div class="domain-cell">
-                        <div class="domain-avatar" style="background-color: ${color}">${initial}</div>
+                        <div class="domain-avatar" style="background-color: ${color}">${escapeHtml(initial)}</div>
                         <div class="domain-info">
-                            <span class="domain-name">${hostname}</span>
-                            <span class="domain-url" title="${task.url}">${fullUrl}</span>
+                            <span class="domain-name">${escapeHtml(hostname)}</span>
+                            <span class="domain-url" title="${escapeHtml(rawUrl)}">${escapeHtml(fullUrl)}</span>
                         </div>
                     </div>
                 </td>
                 <td>
                     <div class="status-badge ${sc}">
                         <div class="status-dot"></div>
-                        ${task.status}
+                        ${escapeHtml(task.status)}
                     </div>
                     ${errorBadge}
                 </td>
@@ -580,19 +600,19 @@
                         <div class="table-progress-fill" style="width: ${progress}%; background-color: ${color}"></div>
                     </div>
                 </td>
-                <td>${task.pages_crawled || 0}</td>
+                <td>${Number(task.pages_crawled) || 0}</td>
                 <td>
                     <div class="crawl-details">
-                        <span>${timeAgo}</span>
-                        <span class="crawl-url">${timeStr}</span>
+                        <span>${escapeHtml(timeAgo)}</span>
+                        <span class="crawl-url">${escapeHtml(timeStr)}</span>
                     </div>
                 </td>
-                <td>${duration}</td>
-                <td><span style="font-size:12px; color:var(--text-muted);">crawl</span></td>
+                <td>${escapeHtml(duration)}</td>
+                <td>${modeLabel}</td>
                 <td>
                     <div class="table-actions">
                         ${cancelAction}
-                        <button class="action-btn task-details-btn" data-task-id="${task.id}" title="View Task Details">
+                        <button class="action-btn task-details-btn" title="View Task Details">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
                                 <polyline points="14 2 14 8 20 8"></polyline>
@@ -601,7 +621,7 @@
                                 <polyline points="10 9 9 9 8 9"></polyline>
                             </svg>
                         </button>
-                        <button class="action-btn task-options-btn" data-task-id="${task.id}" title="Task Options">
+                        <button class="action-btn task-options-btn" title="Task Options">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <circle cx="12" cy="12" r="1"></circle>
                                 <circle cx="12" cy="5" r="1"></circle>
@@ -611,6 +631,7 @@
                     </div>
                 </td>
             `;
+            tr.dataset.taskId = task.id;
             tbody.appendChild(tr);
 
             const cancelButton = tr.querySelector('.cancel-task-btn');

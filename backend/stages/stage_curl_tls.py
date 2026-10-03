@@ -5,6 +5,11 @@ import logging
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
+from backend.core.cancellation import (
+    CancellationRequested,
+    await_with_cancellation,
+    raise_if_cancelled,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,17 +33,23 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
 
     start = time.perf_counter()
     attempt = CrawlAttempt(stage_name=STAGE_NAME, result=StageResult.FAILED)
+    cancellation_event = getattr(config, "cancellation_event", None)
 
     try:
+        raise_if_cancelled(cancellation_event)
         from curl_cffi.requests import AsyncSession
 
         async with AsyncSession(impersonate=config.curl_impersonate) as session:
-            response = await session.get(
-                url,
-                headers=config.default_headers,
-                timeout=config.timeout,
-                allow_redirects=True,
+            response = await await_with_cancellation(
+                session.get(
+                    url,
+                    headers=config.default_headers,
+                    timeout=config.timeout,
+                    allow_redirects=True,
+                ),
+                cancellation_event,
             )
+            raise_if_cancelled(cancellation_event)
 
             html = response.text or ""
 
@@ -76,6 +87,8 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
             attempt.status_code = response.status_code
             logger.warning(f"[{STAGE_NAME}] ⚠️ {attempt.error_message}")
 
+    except CancellationRequested:
+        raise
     except ImportError:
         attempt.error_message = "curl_cffi not installed"
         logger.error(f"[{STAGE_NAME}] ❌ curl_cffi not installed")

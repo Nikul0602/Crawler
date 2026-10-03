@@ -13,6 +13,7 @@ import time
 from datetime import datetime
 
 from backend.core.config import PipelineConfig
+from backend.core.cancellation import CancellationRequested, await_with_cancellation
 from backend.core.models import CrawlResponse, PageData, WebsiteReport
 from backend.core.pipeline import CrawlPipeline
 
@@ -208,7 +209,9 @@ class CrawlOrchestrator:
         if not resume_succeeded:
             # ── Phase 1: Robots.txt ──
             if self.respect_robots and not cancelled():
-                self._robots = await RobotsChecker.from_url(self._base_url)
+                self._robots = await await_with_cancellation(
+                    RobotsChecker.from_url(self._base_url), cancellation_event
+                )
 
                 # Use robots.txt crawl-delay if specified and higher than our default
                 robots_delay = self._robots.crawl_delay
@@ -221,7 +224,14 @@ class CrawlOrchestrator:
             robot_sitemaps = self._robots.sitemaps if self._robots else []
 
             parser = SitemapParser(self._base_url)
-            sitemap_urls = [] if cancelled() else await parser.discover(extra_sitemap_urls=robot_sitemaps)
+            sitemap_urls = (
+                []
+                if cancelled()
+                else await await_with_cancellation(
+                    parser.discover(extra_sitemap_urls=robot_sitemaps),
+                    cancellation_event,
+                )
+            )
 
             # Seed queue with sitemap URLs (priority 1 = high)
             if sitemap_urls and not cancelled():
@@ -243,9 +253,12 @@ class CrawlOrchestrator:
                     "attempting interactive navigation discovery..."
                 )
                 try:
-                    nav_urls = await discover_nav_links(
-                        self._base_url,
-                        timeout=self._pipeline.config.timeout,
+                    nav_urls = await await_with_cancellation(
+                        discover_nav_links(
+                            self._base_url,
+                            timeout=self._pipeline.config.timeout,
+                        ),
+                        cancellation_event,
                     )
                     if nav_urls:
                         self._navigation_links.update(nav_urls)
@@ -258,6 +271,8 @@ class CrawlOrchestrator:
                         )
                     else:
                         logger.info("[nav_discovery] No additional URLs found")
+                except CancellationRequested:
+                    raise
                 except Exception as e:
                     logger.warning(f"[nav_discovery] Failed: {e}")
 
@@ -684,4 +699,3 @@ class CrawlOrchestrator:
             failed_urls=self._failed_urls,
             external_links=sorted(all_external),
         )
-

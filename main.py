@@ -158,6 +158,11 @@ def parse_args():
         action="store_true",
         help="Enable debug logging",
     )
+    parser.add_argument(
+        "--reload",
+        action="store_true",
+        help="[server mode, development only] Reload on source changes",
+    )
 
     return parser.parse_args()
 
@@ -387,7 +392,7 @@ def _output_json(jobs, response):
 # ═══════════════════════════════════════════════════════════════════════
 
 
-def run_server():
+def run_server(reload: bool = False):
     """Start the FastAPI Web Dashboard."""
     try:
         import uvicorn
@@ -408,7 +413,7 @@ def run_server():
         asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
     # Run the FastAPI application from the backend API module
-    uvicorn.run("backend.api.server:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("backend.api.server:app", host="0.0.0.0", port=8000, reload=reload)
 
 
 def main():
@@ -416,7 +421,7 @@ def main():
     setup_logging(args.verbose)
 
     if args.mode == "server":
-        run_server()
+        run_server(reload=args.reload)
     elif args.mode == "jobs":
         if not args.url:
             print("Error: URL is required for 'jobs' mode.")

@@ -9,6 +9,7 @@ from typing import Optional
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
+from backend.core.cancellation import CancellationRequested
 from backend.stages import (
     stage_crawl4ai,
     stage_scrapling,
@@ -67,6 +68,18 @@ class CrawlPipeline:
 
             try:
                 result = await fetcher(url, self.config)
+            except CancellationRequested:
+                all_attempts.append(CrawlAttempt(
+                    stage_name=name,
+                    result=StageResult.SKIPPED,
+                    error_message="Cancellation requested",
+                ))
+                return CrawlResponse(
+                    success=False,
+                    stage_name="cancelled",
+                    url=url,
+                    attempts=all_attempts,
+                )
             except Exception as e:
                 # Catch-all: a stage should never crash the pipeline
                 logger.error(f"[{name}] 💥 Unhandled exception: {e}")
@@ -79,6 +92,17 @@ class CrawlPipeline:
 
             # Collect attempts for the report
             all_attempts.extend(result.attempts)
+
+            # A stage may finish at the same moment cancellation is requested.
+            # Never allow its result to continue into extraction or another
+            # fallback stage.
+            if event is not None and event.is_set():
+                return CrawlResponse(
+                    success=False,
+                    stage_name="cancelled",
+                    url=url,
+                    attempts=all_attempts,
+                )
 
             if result.success:
                 total_time = time.perf_counter() - pipeline_start

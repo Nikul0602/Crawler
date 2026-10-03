@@ -7,6 +7,12 @@ import logging
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
+from backend.core.cancellation import (
+    CancellationRequested,
+    await_with_cancellation,
+    raise_if_cancelled,
+    sleep_with_cancellation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,11 +39,13 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
 
     attempts: list[CrawlAttempt] = []
     profiles = config.curl_rotated_profiles
+    cancellation_event = getattr(config, "cancellation_event", None)
 
     try:
         from curl_cffi.requests import AsyncSession
 
         for i in range(config.curl_rotated_max_retries):
+            raise_if_cancelled(cancellation_event)
             profile = profiles[i % len(profiles)]
             attempt = CrawlAttempt(
                 stage_name=f"{STAGE_NAME}[{profile}]",
@@ -47,12 +55,16 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
 
             try:
                 async with AsyncSession(impersonate=profile) as session:
-                    response = await session.get(
-                        url,
-                        headers=config.default_headers,
-                        timeout=config.timeout,
-                        allow_redirects=True,
+                    response = await await_with_cancellation(
+                        session.get(
+                            url,
+                            headers=config.default_headers,
+                            timeout=config.timeout,
+                            allow_redirects=True,
+                        ),
+                        cancellation_event,
                     )
+                    raise_if_cancelled(cancellation_event)
 
                     html = response.text or ""
                     attempt.status_code = response.status_code
@@ -107,8 +119,10 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
                 jitter = random.uniform(0, config.curl_rotated_max_jitter * (i + 1))
                 delay = base_delay + jitter
                 logger.debug(f"[{STAGE_NAME}] 💤 Waiting {delay:.1f}s before retry...")
-                await asyncio.sleep(delay)
+                await sleep_with_cancellation(delay, cancellation_event)
 
+    except CancellationRequested:
+        raise
     except ImportError:
         attempts.append(CrawlAttempt(
             stage_name=STAGE_NAME,

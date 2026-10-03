@@ -1,10 +1,16 @@
 """Stage 2: Scrapling - Reserve browser extraction with stealth."""
 
+import asyncio
 import time
 import logging
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
+from backend.core.cancellation import (
+    CancellationRequested,
+    await_with_cancellation,
+    raise_if_cancelled,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +34,11 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
 
     start = time.perf_counter()
     attempt = CrawlAttempt(stage_name=STAGE_NAME, result=StageResult.FAILED)
+    cancellation_event = getattr(config, "cancellation_event", None)
+    fetcher = None
 
     try:
+        raise_if_cancelled(cancellation_event)
         from scrapling import StealthyFetcher
 
         fetcher = StealthyFetcher(
@@ -38,14 +47,17 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
 
         # StealthyFetcher.fetch is synchronous but runs browser internally
         # We run it in a thread to keep our async pipeline flowing
-        import asyncio
-        response = await asyncio.to_thread(
-            fetcher.fetch,
-            url,
-            headless=config.scrapling_headless,
-            network_idle=True,
-            timeout=config.timeout * 1000,
+        response = await await_with_cancellation(
+            asyncio.to_thread(
+                fetcher.fetch,
+                url,
+                headless=config.scrapling_headless,
+                network_idle=True,
+                timeout=config.timeout * 1000,
+            ),
+            cancellation_event,
         )
+        raise_if_cancelled(cancellation_event)
 
         if response and response.status == 200:
             # Get the full page text content
@@ -86,6 +98,20 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
     except ImportError:
         attempt.error_message = "scrapling not installed"
         logger.error(f"[{STAGE_NAME}] ❌ scrapling not installed")
+    except CancellationRequested:
+        # Scrapling exposes different cleanup methods across versions. Use a
+        # best-effort close/stop/shutdown hook when available; the configured
+        # fetch timeout remains the safety boundary for a synchronous worker.
+        if fetcher is not None:
+            for method_name in ("close", "stop", "shutdown"):
+                closer = getattr(fetcher, method_name, None)
+                if callable(closer):
+                    try:
+                        await asyncio.to_thread(closer)
+                    except Exception:
+                        logger.debug("[%s] fetcher cleanup failed", STAGE_NAME, exc_info=True)
+                    break
+        raise
     except Exception as e:
         attempt.error_message = str(e)
         logger.error(f"[{STAGE_NAME}] ❌ Error: {e}")

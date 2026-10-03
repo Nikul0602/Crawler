@@ -1,18 +1,20 @@
 import sys
 import asyncio
+import logging
 import os
+import re
 import threading
 import shutil
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional, Literal
 
 from fastapi import FastAPI, BackgroundTasks, HTTPException, Query
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 # Fix for Playwright/asyncio NotImplementedError on Windows
 if sys.platform == "win32":
@@ -33,62 +35,236 @@ from backend.exporters.json_export import export_json
 from backend.paths import FRONTEND_DIR, OUTPUT_DIR, DATA_DIR, CHECKPOINT_FILE, CHECKPOINTS_DIR
 from backend.discovery.url_utils import extract_base_domain, normalize_url
 from backend.services.url_validator import validate_crawl_url
+from backend.services.claim_lock import global_claim_lock
+from backend.services.exceptions import ScheduleConflictError, ScheduleNotFoundError
+
+logger = logging.getLogger(__name__)
+
+
+# ── Indian Standard Time helpers ──────────────────────────────────────────────
+
+try:
+    from zoneinfo import ZoneInfo
+    IST = ZoneInfo("Asia/Kolkata")
+except Exception:  # tzdata missing (common on Windows): IST has no DST
+    IST = timezone(timedelta(hours=5, minutes=30), "IST")
+
+RUN_AT_LOCAL_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
+
+
+def validate_run_at_local(local_str: str, tz: str = "Asia/Kolkata") -> str:
+    """Convert a naive IST ``YYYY-MM-DDTHH:MM`` value to a UTC ISO timestamp.
+
+    Rejects other timezones, any tz suffix (Z / +HH:MM / -HH:MM), seconds,
+    and times that are not in the future.
+    """
+    if tz != "Asia/Kolkata":
+        raise HTTPException(status_code=400, detail="Only Asia/Kolkata timezone is allowed")
+    if not isinstance(local_str, str) or not RUN_AT_LOCAL_RE.match(local_str):
+        raise HTTPException(
+            status_code=400,
+            detail="run_at_local must be naive YYYY-MM-DDTHH:MM without timezone suffix",
+        )
+    try:
+        naive = datetime.fromisoformat(local_str)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date/time; expected YYYY-MM-DDTHH:MM")
+    if naive.tzinfo is not None:
+        raise HTTPException(status_code=400, detail="run_at_local must not contain timezone info")
+    utc = naive.replace(tzinfo=IST).astimezone(timezone.utc)
+    if utc <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Run time must be in the future (IST)")
+    return utc.isoformat()
+
+
+def build_crawl_request(schedule: dict) -> "CrawlRequest":
+    """Build the existing CrawlRequest from a persisted schedule config.
+
+    Validates the URL and clamps values to the same bounds as manual crawls.
+    Raises ValueError for an invalid URL.
+    """
+    url = validate_crawl_url(schedule.get("url", ""))
+    cfg = schedule.get("config") or {}
+
+    def _clamp(value, default, lo, hi, cast):
+        try:
+            return max(lo, min(cast(value if value is not None else default), hi))
+        except (TypeError, ValueError):
+            return default
+
+    return CrawlRequest(
+        url=url,
+        max_pages=_clamp(cfg.get("max_pages"), 200, 1, 5000, int),
+        max_depth=_clamp(cfg.get("max_depth"), 5, 1, 20, int),
+        max_time=_clamp(cfg.get("max_time"), 30, 1, 1440, int),
+        delay=_clamp(cfg.get("delay"), 1.5, 0.0, 60.0, float),
+        concurrent=_clamp(cfg.get("concurrent"), 3, 1, 20, int),
+        no_robots=bool(cfg.get("no_robots", False)),
+    )
+
+
+def _task_config_from_request(req: "CrawlRequest") -> dict:
+    return {
+        "max_pages": req.max_pages,
+        "max_depth": req.max_depth,
+        "max_time": req.max_time,
+        "delay": req.delay,
+        "concurrent": req.concurrent,
+        "no_robots": req.no_robots,
+    }
+
+
+def _start_schedule_worker(task_id: str, req: "CrawlRequest") -> None:
+    """Start a crawl worker. MUST be called on the event-loop thread."""
+    cancellation_registry.register(task_id)
+    worker = asyncio.create_task(_run_crawl_worker(task_id, req))
+    worker_registry.add(task_id, worker)
+    worker.add_done_callback(lambda _, tid=task_id: worker_registry.remove(tid))
+
+
+# ── Scheduler (event-driven, single process) ──────────────────────────────────
+
+class Scheduler:
+    """Sleeps until the earliest due schedule, waking early on change/stop.
+
+    - ``_dispatch_due()`` runs in a worker thread under ``global_claim_lock``
+      and only returns dispatch records; it never creates asyncio tasks.
+    - ``_start_worker_on_main_loop()`` starts crawl workers on the event loop.
+    - ``notify_change()`` is thread-safe (``call_soon_threadsafe``).
+    """
+
+    MAX_SLEEP_SECONDS = 60.0
+    RETRY_SECONDS = 5.0
+
+    def __init__(self):
+        self._wake_event: Optional[asyncio.Event] = None
+        self._stop_event: Optional[asyncio.Event] = None
+        self._main_loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def reset_for_startup(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Create fresh asyncio events when the FastAPI lifespan starts."""
+        self._wake_event = asyncio.Event()
+        self._stop_event = asyncio.Event()
+        self._main_loop = loop
+
+    async def loop(self) -> None:
+        while not self._stop_event.is_set():
+            # Consume a previous wake before taking the next snapshot.  A
+            # schedule change that happens while get_next_due_at() is running
+            # remains visible to the following wait instead of being cleared
+            # after the wait and lost.
+            self._wake_event.clear()
+            try:
+                next_due = await asyncio.to_thread(schedule_manager.get_next_due_at)
+            except Exception:
+                logger.exception("Scheduler failed to read schedules")
+                next_due = None
+
+            if next_due is None:
+                await self._wait_for_wake_or_stop(self.MAX_SLEEP_SECONDS)
+                continue
+
+            delay = (next_due - datetime.now(timezone.utc)).total_seconds()
+            if delay > 0:
+                # Capped so wall-clock changes are picked up; re-evaluate after.
+                await self._wait_for_wake_or_stop(min(delay, self.MAX_SLEEP_SECONDS))
+                continue
+
+            try:
+                dispatches = await asyncio.to_thread(self._dispatch_due)
+            except Exception:
+                logger.exception("Scheduler dispatch failed")
+                dispatches = []
+            for dispatch in dispatches:
+                self._start_worker_on_main_loop(dispatch)
+            if not dispatches:
+                # Due but not claimable (e.g. an active manual run): back off
+                # instead of spinning.
+                await self._wait_for_wake_or_stop(self.RETRY_SECONDS)
+
+    async def _wait_for_wake_or_stop(self, timeout: float) -> None:
+        """Wait without blocking the event loop or leaking pending tasks."""
+        wake_task = asyncio.create_task(self._wake_event.wait())
+        stop_task = asyncio.create_task(self._stop_event.wait())
+        try:
+            await asyncio.wait(
+                {wake_task, stop_task},
+                timeout=max(0.0, timeout),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            for pending in (wake_task, stop_task):
+                if not pending.done():
+                    pending.cancel()
+            await asyncio.gather(wake_task, stop_task, return_exceptions=True)
+
+    def _dispatch_due(self) -> list[dict]:
+        """Claim due schedules and create their tasks (worker thread)."""
+        dispatches: list[dict] = []
+        with global_claim_lock:
+            for schedule in schedule_manager.get_due_schedules():
+                sid = schedule["id"]
+                task_id = str(uuid.uuid4())
+                try:
+                    # Claim first, then build the request from the claimed
+                    # record.  The initial due-schedule snapshot may be stale
+                    # if the user edits the schedule concurrently.
+                    claimed, previous = schedule_manager.atomic_claim(sid, task_id, is_manual=False)
+                except (ScheduleConflictError, ScheduleNotFoundError):
+                    continue
+                try:
+                    req = build_crawl_request(claimed)
+                    task_manager.create_task(
+                        url=req.url,
+                        request_config=_task_config_from_request(req),
+                        schedule_id=sid,
+                        target_domain=extract_base_domain(normalize_url(req.url)),
+                        task_id=task_id,
+                    )
+                except ValueError:
+                    # Consume the automatic run so an invalid URL cannot cause
+                    # a dispatch loop; the schedule itself is retained.
+                    schedule_manager.rollback_claim(sid, previous)
+                    try:
+                        schedule_manager.update_fields(sid, {
+                            "last_run_status": "Invalid URL",
+                            "next_run_at": None,
+                            "automatic_dispatched": True,
+                        })
+                    except ScheduleNotFoundError:
+                        pass
+                    continue
+                except Exception:
+                    logger.exception("Failed to create task for schedule %s", sid)
+                    schedule_manager.rollback_claim(sid, previous)
+                    continue
+                dispatches.append({"task_id": task_id, "schedule": claimed, "request": req})
+        return dispatches
+
+    def _start_worker_on_main_loop(self, dispatch: dict) -> None:
+        """Create the async crawl worker on the scheduler event-loop thread."""
+        _start_schedule_worker(dispatch["task_id"], dispatch["request"])
+
+    def notify_change(self) -> None:
+        loop, wake = self._main_loop, self._wake_event
+        if loop is None or wake is None or loop.is_closed():
+            return
+        try:
+            loop.call_soon_threadsafe(wake.set)
+        except RuntimeError:
+            pass  # loop shutting down
+
+    async def shutdown(self) -> None:
+        if self._stop_event is not None:
+            self._stop_event.set()
+        if self._wake_event is not None:
+            self._wake_event.set()
+
+
+scheduler = Scheduler()
 
 
 # ── Lifespan (startup / shutdown + scheduler loop) ────────────────────────────
-
-async def _schedule_checker_loop(stop_event: asyncio.Event):
-    """Check for due schedules every 60 seconds."""
-    while not stop_event.is_set():
-        try:
-            due = schedule_manager.get_due_schedules()
-            for sched in due:
-                url = sched.get("url", "")
-                if not url:
-                    continue
-                cfg = sched.get("config", {})
-                req = CrawlRequest(
-                    url=url,
-                    max_pages=cfg.get("max_pages", 200),
-                    max_depth=cfg.get("max_depth", 5),
-                    max_time=cfg.get("max_time", 30),
-                    delay=cfg.get("delay", 1.5),
-                    concurrent=cfg.get("concurrent", 3),
-                    no_robots=cfg.get("no_robots", False),
-                )
-                try:
-                    url = validate_crawl_url(url)
-                except ValueError:
-                    schedule_manager.update_last_run_status(sched["id"], "Invalid URL")
-                    continue
-                target_domain = extract_base_domain(normalize_url(url))
-                task_id = task_manager.create_task(
-                    url,
-                    request_config=cfg,
-                    schedule_id=sched["id"],
-                    target_domain=target_domain,
-                )
-                if schedule_manager.claim_due_schedule(sched["id"], task_id) is None:
-                    task_manager.delete_task(task_id)
-                    continue
-                if sched.get("frequency") == "once":
-                    schedule_manager.delete(sched["id"])
-                # Dispatch off the event loop and retain the task until it exits.
-                cancellation_registry.register(task_id)
-                worker = asyncio.create_task(_run_crawl_worker(task_id, req))
-                worker_registry.add(task_id, worker)
-                worker.add_done_callback(lambda _, tid=task_id: worker_registry.remove(tid))
-        except Exception:
-            pass  # keep the loop alive on any error
-
-        # Wait up to 60 s, but wake early on shutdown
-        try:
-            await asyncio.wait_for(
-                asyncio.shield(stop_event.wait()), timeout=60.0
-            )
-        except asyncio.TimeoutError:
-            pass
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -97,23 +273,30 @@ async def lifespan(app: FastAPI):
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    stop_event = asyncio.Event()
-    scheduler_task = asyncio.create_task(_schedule_checker_loop(stop_event))
-
-    yield  # ── application runs here ──
-
-    # Shutdown
-    stop_event.set()
-    scheduler_task.cancel()
+    loop = asyncio.get_running_loop()
+    scheduler.reset_for_startup(loop)
     try:
-        await scheduler_task
-    except asyncio.CancelledError:
-        pass
-    # Request cancellation and wait briefly for all active workers to finish.
-    for task_id in worker_registry.active_ids():
-        cancellation_registry.request(task_id)
-    for task_id in worker_registry.active_ids():
-        await worker_registry.cancel_and_wait(task_id, timeout=10.0)
+        schedule_manager.reconcile_on_startup()
+    except Exception:
+        logger.exception("Schedule reconciliation failed at startup")
+    scheduler_task = asyncio.create_task(scheduler.loop())
+
+    try:
+        yield  # ── application runs here ──
+    finally:
+        # Shutdown: stop the scheduler promptly and wait for its loop to exit.
+        await scheduler.shutdown()
+        try:
+            await asyncio.wait_for(scheduler_task, timeout=10.0)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            scheduler_task.cancel()
+        except Exception:
+            logger.exception("Scheduler loop exited with an error")
+        # Request cancellation and wait briefly for all active workers to finish.
+        for task_id in worker_registry.active_ids():
+            cancellation_registry.request(task_id)
+        for task_id in worker_registry.active_ids():
+            await worker_registry.cancel_and_wait(task_id, timeout=10.0)
 
 
 # ── Application ───────────────────────────────────────────────────────────────
@@ -148,14 +331,42 @@ class CrawlRequest(BaseModel):
     no_robots: Optional[bool] = None
 
 
+def _check_run_at_local_format(v: str) -> str:
+    if "Z" in v or "z" in v or "+" in v[10:] or "-" in v[10:]:
+        raise ValueError("run_at_local must not include a timezone suffix")
+    if not RUN_AT_LOCAL_RE.match(v):
+        raise ValueError("run_at_local must be YYYY-MM-DDTHH:MM")
+    return v
+
+
 class ScheduleCreateRequest(BaseModel):
+    """One-time schedule. ``run_at_local`` is a naive IST wall-clock value."""
     name: str = ""
     url: str
-    frequency: str = "daily"
-    cron_expr: str = ""
-    run_at: Optional[str] = None
-    config: dict = Field(default_factory=dict)
-    timezone: str = "UTC"
+    run_at_local: str  # YYYY-MM-DDTHH:MM in Asia/Kolkata
+    timezone: Literal["Asia/Kolkata"] = "Asia/Kolkata"
+    request_config: dict = Field(default_factory=dict)
+
+    @field_validator("run_at_local")
+    @classmethod
+    def check_format(cls, v: str) -> str:
+        return _check_run_at_local_format(v)
+
+
+class ScheduleUpdateRequest(BaseModel):
+    """Partial update; only supplied fields change."""
+    name: Optional[str] = None
+    url: Optional[str] = None
+    run_at_local: Optional[str] = None
+    timezone: Literal["Asia/Kolkata"] = "Asia/Kolkata"
+    request_config: Optional[dict] = None
+
+    @field_validator("run_at_local")
+    @classmethod
+    def check_format(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        return _check_run_at_local_format(v)
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -187,18 +398,23 @@ def background_crawl_task(task_id: str, req: CrawlRequest):
 
 def _finalize_task(task_id: str, status: str, **fields) -> None:
     """Persist one terminal outcome and synchronize any linked schedule."""
-    task_manager.update_task(task_id, status=status, **fields)
-    task = task_manager.get_task(task_id) or {}
-    schedule_id = task.get("schedule_id")
+    with global_claim_lock:
+        task_manager.update_task(task_id, status=status, **fields)
+        task = task_manager.get_task(task_id) or {}
+        schedule_id = task.get("schedule_id")
+        if schedule_id:
+            schedule_status = {
+                "Completed": "Completed",
+                "Failed": "Failed",
+                "Cancelled": "Cancelled",
+                "CancellationTimedOut": "CancellationTimedOut",
+            }.get(status)
+            if schedule_status:
+                schedule_manager.update_last_run_status(
+                    schedule_id, schedule_status, task_id=task_id
+                )
     if schedule_id:
-        schedule_status = {
-            "Completed": "Completed",
-            "Failed": "Failed",
-            "Cancelled": "Cancelled",
-            "CancellationTimedOut": "CancellationTimedOut",
-        }.get(status)
-        if schedule_status:
-            schedule_manager.update_last_run_status(schedule_id, schedule_status)
+        scheduler.notify_change()
 
 
 async def _run_crawl_worker(task_id: str, req: CrawlRequest):
@@ -387,8 +603,31 @@ async def start_crawl(req: CrawlRequest, background_tasks: BackgroundTasks):
 # ── Tasks ─────────────────────────────────────────────────────────────────────
 
 @app.get("/api/tasks")
-def get_all_tasks():
-    return task_manager.get_all_tasks()
+def get_all_tasks(limit: Optional[int] = Query(default=None, ge=1, le=1000)):
+    """All tasks, enriched with the state of their owning schedule.
+
+    schedule_state: "manual" | "active" | "paused" | "orphaned"
+    The Crawls page hides tasks whose schedule is paused.
+    """
+    with global_claim_lock:
+        tasks = task_manager.get_all_tasks()  # copies
+        sched_dict = schedule_manager.get_all_dict()
+    for t in tasks:
+        sid = t.get("schedule_id")
+        if not sid:
+            t["schedule_state"] = "manual"
+            t["schedule_enabled"] = None
+            t["schedule_exists"] = False
+        elif sid not in sched_dict:
+            t["schedule_state"] = "orphaned"
+            t["schedule_enabled"] = None
+            t["schedule_exists"] = False
+        else:
+            enabled = bool(sched_dict[sid].get("enabled", True))
+            t["schedule_state"] = "active" if enabled else "paused"
+            t["schedule_enabled"] = enabled
+            t["schedule_exists"] = True
+    return tasks if limit is None else tasks[:limit]
 
 
 @app.get("/api/tasks/{task_id}")
@@ -542,7 +781,14 @@ def delete_report(domain: str):
 
 @app.get("/api/schedules")
 def list_schedules():
-    return schedule_manager.get_all()
+    """All schedules, each with ``has_active_run`` (Queued/Running/
+    CancellationRequested task exists), independent of enabled state."""
+    with global_claim_lock:
+        schedules = schedule_manager.get_all()  # freshly loaded dicts
+        active_ids = task_manager.get_active_schedule_ids()
+    for s in schedules:
+        s["has_active_run"] = s.get("id") in active_ids
+    return schedules
 
 
 @app.post("/api/schedules")
@@ -550,41 +796,68 @@ def create_schedule(req: ScheduleCreateRequest):
     if not req.url:
         raise HTTPException(status_code=422, detail="URL is required")
     try:
-        req.url = validate_crawl_url(req.url)
-        return schedule_manager.create(req.model_dump())
+        url = validate_crawl_url(req.url)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    run_at_utc = validate_run_at_local(req.run_at_local, req.timezone)
+    try:
+        result = schedule_manager.create({
+            "name": req.name,
+            "url": url,
+            "run_at": run_at_utc,
+            "timezone": "Asia/Kolkata",
+            "config": req.request_config or {},
+        })
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    scheduler.notify_change()
+    return result
 
 
 @app.put("/api/schedules/{sched_id}")
-def update_schedule(sched_id: str, req: ScheduleCreateRequest):
+def update_schedule(sched_id: str, req: ScheduleUpdateRequest):
+    payload: dict = {}
     try:
-        payload = req.model_dump(exclude_unset=True)
-        if payload.get("url"):
-            payload["url"] = validate_crawl_url(payload["url"])
+        if req.name is not None:
+            payload["name"] = req.name
+        if req.url:
+            payload["url"] = validate_crawl_url(req.url)
+        if req.request_config is not None:
+            payload["config"] = req.request_config
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if req.run_at_local is not None:
+        payload["run_at"] = validate_run_at_local(req.run_at_local, req.timezone)
+        payload["timezone"] = "Asia/Kolkata"
+    try:
         result = schedule_manager.update(sched_id, payload)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     if result is None:
         raise HTTPException(status_code=404, detail="Schedule not found")
+    scheduler.notify_change()
     return result
 
 
 @app.delete("/api/schedules/{sched_id}")
 def delete_schedule(sched_id: str, cancel_active: bool = Query(default=False)):
-    active_tasks = task_manager.get_active_tasks_for_schedule(sched_id)
-    if active_tasks and not cancel_active:
-        raise HTTPException(
-            status_code=409,
-            detail="Schedule has an active crawl; use cancel_active=true to request cancellation",
-        )
-    cancellation_pending = bool(active_tasks)
-    for task in active_tasks:
-        task_manager.update_task(task["id"], status="CancellationRequested")
-        cancellation_registry.request(task["id"])
-    deleted = schedule_manager.delete(sched_id)
+    with global_claim_lock:
+        if schedule_manager.get_by_id(sched_id) is None:
+            raise HTTPException(status_code=404, detail="Schedule not found")
+        active_tasks = task_manager.get_active_tasks_for_schedule(sched_id)
+        if active_tasks and not cancel_active:
+            raise HTTPException(
+                status_code=409,
+                detail="Schedule has an active crawl; use cancel_active=true to request cancellation",
+            )
+        cancellation_pending = bool(active_tasks)
+        for task in active_tasks:
+            task_manager.update_task(task["id"], status="CancellationRequested")
+            cancellation_registry.request(task["id"])
+        deleted = schedule_manager.delete(sched_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Schedule not found")
+    scheduler.notify_change()
     payload = {
         "success": True,
         "cancellation_pending": cancellation_pending,
@@ -600,45 +873,45 @@ def toggle_schedule(sched_id: str):
     result = schedule_manager.toggle(sched_id)
     if result is None:
         raise HTTPException(status_code=404, detail="Schedule not found")
+    scheduler.notify_change()
     return result
 
 
 @app.post("/api/schedules/{sched_id}/run-now")
-async def run_schedule_now(sched_id: str, background_tasks: BackgroundTasks):
-    schedules = {s["id"]: s for s in schedule_manager.get_all()}
-    sched = schedules.get(sched_id)
-    if not sched:
-        raise HTTPException(status_code=404, detail="Schedule not found")
+async def run_schedule_now(sched_id: str):
+    """Start a manual run. The schedule is retained (never deleted); a
+    one-time schedule's automatic run is consumed. 409 if a run is active."""
+    task_id = str(uuid.uuid4())
+    with global_claim_lock:
+        try:
+            claimed, previous = schedule_manager.atomic_claim(sched_id, task_id, is_manual=True)
+        except ScheduleNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Schedule not found") from exc
+        except ScheduleConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:
+            # Build from the claimed record, not from a pre-lock snapshot, so
+            # a concurrent schedule edit cannot launch stale configuration.
+            req = build_crawl_request(claimed)
+            task_manager.create_task(
+                url=req.url,
+                request_config=_task_config_from_request(req),
+                schedule_id=sched_id,
+                target_domain=extract_base_domain(normalize_url(req.url)),
+                task_id=task_id,
+            )
+        except ValueError as exc:
+            schedule_manager.rollback_claim(sched_id, previous)
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            schedule_manager.rollback_claim(sched_id, previous)
+            # Only removes the task if it was created and is still Queued.
+            task_manager.delete_task(task_id)
+            raise HTTPException(status_code=500, detail="Failed to start scheduled crawl") from exc
 
-    url = sched.get("url", "")
-    try:
-        url = validate_crawl_url(url)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-    cfg = sched.get("config", {})
-    req = CrawlRequest(
-        url=url,
-        max_pages=cfg.get("max_pages", 200),
-        max_depth=cfg.get("max_depth", 5),
-        max_time=cfg.get("max_time", 30),
-        delay=cfg.get("delay", 1.5),
-        concurrent=cfg.get("concurrent", 3),
-        no_robots=cfg.get("no_robots", False),
-    )
-    target_domain = extract_base_domain(normalize_url(url))
-    task_id = task_manager.create_task(
-        url,
-        request_config=cfg,
-        schedule_id=sched_id,
-        target_domain=target_domain,
-    )
-    if schedule_manager.claim_schedule(sched_id, task_id) is None:
-        task_manager.delete_task(task_id)
-        raise HTTPException(status_code=409, detail="Schedule could not be claimed")
-    if sched.get("frequency") == "once":
-        schedule_manager.delete(sched_id)
-    cancellation_registry.register(task_id)
-    background_tasks.add_task(_run_crawl_worker, task_id, req)
+    # Async endpoint: we are on the event-loop thread, outside the claim lock.
+    _start_schedule_worker(task_id, req)
+    scheduler.notify_change()
     return {"task_id": task_id, "message": "Schedule triggered immediately"}
 
 
@@ -752,4 +1025,12 @@ def read_settings():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("backend.api.server:app", host="127.0.0.1", port=8000, reload=True)
+    reload_enabled = os.getenv("CRAWLMASTER_RELOAD", "0").lower() in {
+        "1", "true", "yes", "on"
+    }
+    uvicorn.run(
+        "backend.api.server:app",
+        host="127.0.0.1",
+        port=8000,
+        reload=reload_enabled,
+    )

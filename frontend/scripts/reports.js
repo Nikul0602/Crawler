@@ -132,29 +132,30 @@ document.addEventListener('DOMContentLoaded', () => {
             const card = document.createElement('div');
             card.className = 'report-card';
 
-            const domain = r.domain || 'unknown';
+            const domain = String(r.domain || 'unknown');
             const initial = domain.charAt(0).toUpperCase();
             const dateStr = r.crawl_finished ? new Date(r.crawl_finished).toLocaleDateString() : 'Unknown';
+            const words = Number(r.total_words) || 0;
 
             card.innerHTML = `
                 <div class="report-card-header">
-                    <div class="report-avatar">${initial}</div>
+                    <div class="report-avatar">${escapeHtml(initial)}</div>
                     <div class="report-title-box">
-                        <div class="report-domain" title="${domain}">${domain}</div>
-                        <div class="report-url">${r.base_url || ''}</div>
+                        <div class="report-domain" title="${escapeHtml(domain)}">${escapeHtml(domain)}</div>
+                        <div class="report-url">${escapeHtml(r.base_url || '')}</div>
                     </div>
                     <button class="btn-card-delete" title="Delete report">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                     </button>
                 </div>
                 <div class="report-metrics">
-                    <div class="metric-item"><span class="metric-label">Pages</span><span class="metric-value">${r.total_pages_crawled || 0}</span></div>
-                    <div class="metric-item"><span class="metric-label">Words</span><span class="metric-value">${((r.total_words || 0) > 1000 ? ((r.total_words || 0)/1000).toFixed(1) + 'k' : (r.total_words || 0))}</span></div>
-                    <div class="metric-item"><span class="metric-label">Images</span><span class="metric-value">${r.total_images || 0}</span></div>
-                    <div class="metric-item"><span class="metric-label">Emails</span><span class="metric-value">${r.email_count || 0}</span></div>
+                    <div class="metric-item"><span class="metric-label">Pages</span><span class="metric-value">${Number(r.total_pages_crawled) || 0}</span></div>
+                    <div class="metric-item"><span class="metric-label">Words</span><span class="metric-value">${words > 1000 ? (words / 1000).toFixed(1) + 'k' : words}</span></div>
+                    <div class="metric-item"><span class="metric-label">Images</span><span class="metric-value">${Number(r.total_images) || 0}</span></div>
+                    <div class="metric-item"><span class="metric-label">Emails</span><span class="metric-value">${Number(r.email_count) || 0}</span></div>
                 </div>
                 <div class="report-footer">
-                    <span class="report-date">${dateStr}</span>
+                    <span class="report-date">${escapeHtml(dateStr)}</span>
                     <div class="report-actions">
                         <button class="btn btn-primary btn-view" style="padding: 6px 12px; font-size: 13px;">View</button>
                     </div>
@@ -273,11 +274,18 @@ document.addEventListener('DOMContentLoaded', () => {
         keys.forEach(k => {
             const a = document.createElement('a');
             a.className = 'contact-chip';
-            a.textContent = `${k}: ${social[k]}`;
-            a.href = social[k];
             a.target = '_blank';
+            setSafeLink(a, social[k], `${k}: ${social[k]}`);
             container.appendChild(a);
         });
+    }
+
+    function pageItemHtml(p) {
+        return `
+            <div style="font-weight:600; font-size:13px; color:var(--text-main);">${escapeHtml(p.page_title || 'Untitled')}</div>
+            <div style="font-size:11px; color:var(--primary); word-break:break-all;">${escapeHtml(p.url || '')}</div>
+            <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">Depth: ${Number(p.depth) || 0} • Words: ${Number(p.word_count) || 0}</div>
+        `;
     }
 
     function renderPages(pages) {
@@ -292,11 +300,7 @@ document.addEventListener('DOMContentLoaded', () => {
             item.style.border = '1px solid var(--border-color)';
             item.style.borderRadius = '6px';
             item.style.background = 'var(--card-bg)';
-            item.innerHTML = `
-                <div style="font-weight:600; font-size:13px; color:var(--text-main);">${p.page_title || 'Untitled'}</div>
-                <div style="font-size:11px; color:var(--primary); word-break:break-all;">${p.url || ''}</div>
-                <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">Depth: ${p.depth || 0} • Words: ${p.word_count || 0}</div>
-            `;
+            item.innerHTML = pageItemHtml(p);
             pagesList.appendChild(item);
         });
     }
@@ -314,11 +318,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 item.style.border = '1px solid var(--border-color)';
                 item.style.borderRadius = '6px';
                 item.style.background = 'var(--card-bg)';
-                item.innerHTML = `
-                    <div style="font-weight:600; font-size:13px; color:var(--text-main);">${p.page_title || 'Untitled'}</div>
-                    <div style="font-size:11px; color:var(--primary); word-break:break-all;">${p.url || ''}</div>
-                    <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">Depth: ${p.depth || 0} • Words: ${p.word_count || 0}</div>
-                `;
+                item.innerHTML = pageItemHtml(p);
                 pagesList.appendChild(item);
             });
             currentPagesOffset += newPages.length;
@@ -355,9 +355,9 @@ document.addEventListener('DOMContentLoaded', () => {
             box.style.borderRadius = '6px';
             box.style.background = 'var(--bg-color)';
             box.innerHTML = `
-                <div style="font-weight:600; font-size:13px; margin-bottom:4px;">${p.og_title || p.page_title || 'Untitled'}</div>
-                <div style="font-size:12px; color:var(--text-muted); margin-bottom:4px;">${p.meta_description || 'No meta description'}</div>
-                <div style="font-size:11px; color:var(--primary);">${p.canonical_url || p.url}</div>
+                <div style="font-weight:600; font-size:13px; margin-bottom:4px;">${escapeHtml(p.og_title || p.page_title || 'Untitled')}</div>
+                <div style="font-size:12px; color:var(--text-muted); margin-bottom:4px;">${escapeHtml(p.meta_description || 'No meta description')}</div>
+                <div style="font-size:11px; color:var(--primary);">${escapeHtml(p.canonical_url || p.url || '')}</div>
             `;
             seoList.appendChild(box);
         });

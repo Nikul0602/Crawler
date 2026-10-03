@@ -51,12 +51,13 @@ Use the same rule for the counters. Use `has_active_run` only for the running in
 ```javascript
 const isManual = !task.schedule_id;
 const scheduleIsEnabled = task.schedule_enabled === true;
-const isVisible = isManual || scheduleIsEnabled;
+const isOrphaned = task.schedule_state === 'orphaned';
+const isVisible = isManual || scheduleIsEnabled || isOrphaned;
 ```
 
 Apply this rule to all scheduled tasks on the Crawls page. Pausing hides the task from that page but does not silently cancel or suspend the running worker. Actual worker suspension would require a separate cancellation/checkpoint feature.
 
-**Acceptance criteria:** A scheduled task is hidden while its schedule is paused, remains stored in task history, and reappears after the schedule is enabled again. Manual crawls remain visible.
+**Acceptance criteria:** A scheduled task is hidden while its valid parent schedule is paused, remains stored in task history, and reappears after the schedule is enabled again. Manual and orphaned tasks remain visible.
 
 ### Issue 3 — `Run Now` currently deletes one-time schedules
 
@@ -69,10 +70,10 @@ Apply this rule to all scheduled tasks on the Crawls page. Pausing hides the tas
 3. Set `last_run_at` to the dispatch time.
 4. Set `last_run_status` to `Running`.
 5. Set `next_run_at` to `None` for a one-time schedule.
-6. Store a dispatched/claimed flag so the scheduler cannot dispatch it again.
+6. Store `automatic_dispatched` so the scheduler cannot dispatch the automatic occurrence again.
 7. Start the worker and return the task ID.
 
-`GET /api/schedules` must calculate `has_active_run` from the linked task status. A second Run Now request must return `409` while the linked task is active.
+`GET /api/schedules` must calculate `has_active_run` from the linked task status. Run Now is an explicit manual action and is allowed for a paused schedule; it must not change `enabled` or trigger future automatic dispatches. A second Run Now request must return `409` while the linked task is active.
 
 **Acceptance criteria:** Clicking Run Now leaves the schedule in its current Active/Paused tab and shows the linked crawl as active. The schedule is removed only when the user explicitly deletes it.
 
@@ -80,7 +81,7 @@ Apply this rule to all scheduled tasks on the Crawls page. Pausing hides the tas
 
 **Problem:** The scheduler path currently deletes one-time schedules after claiming them. This can remove the schedule before the task finishes.
 
-**Solution:** In `_schedule_checker_loop`, claim the schedule atomically and dispatch the task without deleting the schedule. For a one-time schedule, persist `next_run_at = None` and a dispatched/claimed state before starting the worker. The due-query must ignore schedules that have already been dispatched.
+**Solution:** In `_schedule_checker_loop`, claim the schedule atomically and dispatch the task without deleting the schedule. For a one-time schedule, persist `next_run_at = None` and `automatic_dispatched = true` before starting the worker. The due-query must ignore schedules that have already been automatically dispatched.
 
 When the worker finishes, update `last_run_status` to `Completed`, `Failed`, or `Cancelled`, but retain the schedule row so the user can inspect and delete it manually.
 
@@ -109,10 +110,10 @@ These five corrections override contradictory filters, examples, edge cases, and
 **Solution:** Introduce one atomic schedule-dispatch claim operation protected by the schedule store lock. It must:
 
 1. Reload the schedule from storage.
-2. Reject disabled, already-dispatched, or already-running schedules.
+2. For automatic claims, reject disabled, `automatic_dispatched`, or already-running schedules. For an explicit Run Now claim, allow a disabled schedule but never change its `enabled` value.
 3. Check for an existing active task linked to the schedule.
 4. Record the new task ID, `last_run_at`, and `last_run_status = "Running"`.
-5. Mark one-time schedules as dispatched by clearing `next_run_at`.
+5. Mark one-time schedules as `automatic_dispatched` and clear `next_run_at`.
 6. Return the claimed schedule only after the complete state is persisted.
 
 Create the task only after the claim, or provide an atomic rollback that removes the task if worker dispatch fails. Both the scheduler loop and Run Now must use the same claim path.
@@ -154,13 +155,13 @@ For a valid schedule, return `schedule_exists: true` and `schedule_state: "activ
 ```json
 {
   "frequency": "once",
-  "run_at": "2026-09-27T12:30:00+00:00",
-  "timezone": "Asia/Calcutta",
-  "next_run_at": "2026-09-27T12:30:00+00:00"
+  "run_at": "2026-10-03T12:30:00+00:00",
+  "timezone": "Asia/Kolkata",
+  "next_run_at": "2026-10-03T12:30:00+00:00"
 }
 ```
 
-Keep cron parsing only as legacy backend compatibility code. Do not expose it in the active form. Parse `datetime-local` values in the browser timezone, normalize them to UTC on the server, reject past times, and preserve the timezone for display and editing.
+Keep cron parsing only as legacy backend compatibility code. Do not expose it in the active form. Parse `datetime-local` values as Asia/Kolkata local time, normalize them to UTC on the server, reject past times, and preserve the timezone for display and editing.
 
 **Acceptance criteria:** A selected local time runs once at the intended instant, survives server restarts, is not rescheduled after completion, and can be edited without timezone drift. Legacy `cron_expr = "0"` data does not break schedule loading.
 
@@ -180,6 +181,55 @@ Keep cron parsing only as legacy backend compatibility code. Do not expose it in
 - XSS regression tests for schedule names, URLs, hostnames, statuses, and error messages.
 
 **Acceptance criteria:** The automated suite proves every behavior in the ground-truth tables, including race conditions and failure paths. No feature is considered complete based only on source inspection or a successful manual happy path.
+
+### Issue 11 — Fixed scheduler polling can miss the requested execution time
+
+**Problem:** A fixed 60-second scheduler loop can start a crawl up to almost one minute after the user's selected `run_at` time. This does not satisfy an exact scheduled-time expectation.
+
+**Solution:** Replace fixed polling with a deadline-aware wait:
+
+1. Read the earliest eligible enabled schedule with `next_run_at` in the future.
+2. Calculate the delay until that UTC deadline.
+3. Sleep until the deadline, while remaining interruptible by server shutdown or schedule changes.
+4. Wake immediately when a schedule is created, edited, enabled, or disabled.
+5. After waking, atomically claim all schedules whose deadline has arrived.
+6. Use a small configurable safety tolerance, defaulting to no more than 2 seconds under normal server load.
+
+The scheduler must still perform a bounded recovery scan after restart so schedules whose deadlines passed while the server was offline are dispatched once according to the documented missed-run policy.
+
+**Acceptance criteria:** A schedule runs at its requested UTC instant within the documented tolerance. Creating or editing an earlier schedule wakes the scheduler immediately. Server shutdown interrupts the wait cleanly, and a missed deadline is not dispatched more than once after restart.
+
+### Issue 12 — Automatic one-time dispatch and manual Run Now must be separated
+
+**Problem:** A retained one-time schedule must not fire repeatedly from scheduler ticks, but a permanent `dispatched` lock would conflict with the core workflow. It could prevent a deliberate Run Now after a cancelled or failed crawl and make pause/resume behavior confusing.
+
+**Solution:** Separate automatic scheduling from explicit manual execution:
+
+- `automatic_dispatched` records whether the scheduled `run_at` occurrence has already been claimed by the automatic scheduler.
+- Automatic scheduler claims must reject disabled, `automatic_dispatched`, or already-active schedules.
+- Run Now is an explicit manual action and may run a paused schedule without changing `enabled`.
+- Run Now must return `409` only when an active task already exists for that schedule.
+- After a completed, failed, or cancelled task, a deliberate Run Now may create a new manual task; it must not reset the original scheduled occurrence or make the automatic scheduler fire again.
+- Toggling a schedule changes future automatic eligibility only. It must not cancel, restart, or duplicate an existing worker.
+- The schedule should expose `automatic_dispatched`, `last_task_id`, and `last_run_status`; active-task status is derived from the linked task record so the UI can distinguish the scheduled occurrence from manual reruns.
+
+**Acceptance criteria:** Automatic execution occurs at most once for a one-time `run_at`. Run Now works for enabled or paused schedules when no task is active. Run Now is rejected only during an active task, and pause/resume/cancel operations never create duplicate tasks.
+
+### Issue 13 — India-only timezone handling must be explicit
+
+**Problem:** The crawler is India-based, so supporting arbitrary global timezones adds unnecessary complexity and can cause inconsistent interpretation of the selected schedule time.
+
+**Solution:**
+
+- Use India Standard Time only, with the canonical timezone identifier `Asia/Kolkata`.
+- Treat the user-selected `datetime-local` value as Indian local time.
+- Convert it to UTC once on the server and persist both the UTC `run_at` and `timezone = "Asia/Kolkata"`.
+- Display the persisted UTC value back in Indian local time when editing or viewing a schedule.
+- Never recalculate an already-persisted UTC `run_at` using the server's local timezone.
+
+India does not use daylight-saving transitions, so DST ambiguity and nonexistent-DST-time handling are out of scope.
+
+**Acceptance criteria:** A schedule selected in Indian local time executes at the intended IST time, remains stable after restart, and is unaffected by the server machine's timezone.
 
 ### Crawls Page
 | Task Type | Filter | Shown On Crawls Page |
@@ -202,9 +252,9 @@ Keep cron parsing only as legacy backend compatibility code. Do not expose it in
 
 ### Backend
 - `GET /api/tasks` — returns ALL tasks, sorted newest first. **No limit parameter.**
-- `GET /api/schedules` — returns all schedules with `enabled`, `last_run_status`, `last_task_id`, `last_run_at`, `next_run_at`.
+- `GET /api/schedules` — currently returns persisted schedule fields and does not yet include `has_active_run` enrichment.
 - Task objects have: `id`, `url`, `status`, `schedule_id`, `target_domain`, `report_domain`, `progress`, `pages_crawled`, `started_at`, `completed_at`, `duration`, `error`, `request_config`.
-- New schedule objects have: `id`, `name`, `url`, `enabled`, `frequency: "once"`, `run_at`, `timezone`, `config`, `last_run_at`, `last_run_status`, `last_task_id`, `next_run_at`, `dispatched`, and `created_at`. `cron_expr` is retained only for legacy compatibility and is not exposed by the active form.
+- **Target schedule contract after Step 0:** New schedule objects have `id`, `name`, `url`, `enabled`, `frequency: "once"`, `run_at`, `timezone`, `config`, `last_run_at`, `last_run_status`, `last_task_id`, `next_run_at`, `automatic_dispatched`, and `created_at`. `cron_expr` is retained only for legacy compatibility and is not exposed by the active form.
 
 ### Frontend
 - `schedules.html` + `schedules.js`: Pills show All/Active/Paused filtered by `s.enabled`. No active-run awareness in the schedule row.
@@ -214,7 +264,7 @@ Keep cron parsing only as legacy backend compatibility code. Do not expose it in
 ### Missing / Broken
 1. **Schedules page**: No "Running Now" indicator when a schedule has an active crawl in progress.
 2. **Schedules page**: Pills filter only on `s.enabled` — doesn't account for schedules that have an active task.
-3. **Crawls page**: Shows all tasks regardless — paused-schedule historical tasks not hidden.
+3. **Crawls page**: Shows all tasks regardless — paused-schedule tasks are not hidden.
 4. **Dashboard**: Shows unlimited tasks in recent table instead of capped at 5.
 5. **Backend**: No API endpoint that efficiently joins task+schedule state for the frontend.
 6. **Backend**: `GET /api/tasks` has no `limit` or `schedule_active` filter parameter.
@@ -450,7 +500,7 @@ if (s.has_active_run) {
 
 The current "Run Now" handler refreshes the schedule list after success. Keep that refresh, but first update the backend so one-time schedules are retained instead of deleted. After `POST /api/schedules/{id}/run-now`, the next `GET /api/schedules` must include the same schedule with `has_active_run: true`.
 
-The backend must atomically claim the schedule, persist `last_task_id`, `last_run_status = "Running"`, `next_run_at = None`, and `dispatched = true`, then start the worker. A second Run Now call must return `409` while the linked task is active.
+The backend must atomically claim the schedule, persist `last_task_id`, `last_run_status = "Running"`, and `next_run_at = None`, then start the worker. A manual Run Now consumes the pending automatic occurrence so it cannot fire later. A second Run Now call must return `409` while the linked task is active.
 
 **However**, increase the auto-refresh interval so the "Running" state stays live:
 
@@ -608,17 +658,22 @@ Add CSS for `.sched-tag` to `styles.css`:
 
 | File | Change | Lines Affected |
 |---|---|---|
+| [backend/services/schedule_manager.py](file:///d:/YT/Crawler/backend/services/schedule_manager.py) | Add atomic one-time schedule claim/dispatch state, `run_at`/`automatic_dispatched` persistence, duplicate-run rejection, terminal-state updates, and separate automatic/manual claim rules | Create/update/claim methods |
+| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Update the scheduler loop to claim once, retain one-time schedules, set `next_run_at = None`, and never dispatch a completed one-time schedule again | `_schedule_checker_loop()` |
+| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Update `Run Now` to use the same atomic claim path, retain the schedule, and return `409` for an already-active run | `run_schedule_now()` |
+| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Validate and pass the one-time `run_at` and browser `timezone` fields for schedule create/update; retain cron fields only for legacy records | `ScheduleCreateRequest`, create/update routes |
 | [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Add `limit` param + `schedule_enabled` enrichment to `GET /api/tasks` | Lines 389–391 → replace |
 | [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Add `has_active_run` enrichment to `GET /api/schedules` | Lines 543–545 → replace |
-| [frontend/scripts/schedules.js](file:///d:/YT/Crawler/frontend/scripts/schedules.js) | Fix pill filter and counts to use `has_active_run` | Lines 90–94, 98–102 |
+| [frontend/scripts/schedules.js](file:///d:/YT/Crawler/frontend/scripts/schedules.js) | Filter tabs/counts by `enabled`; use `has_active_run` only for running badges and status text | Lines 90–94, 98–102 |
 | [frontend/scripts/schedules.js](file:///d:/YT/Crawler/frontend/scripts/schedules.js) | Add "Running Now" badge to schedule row status cell | Lines 115–142 |
 | [frontend/scripts/schedules.js](file:///d:/YT/Crawler/frontend/scripts/schedules.js) | Update Last Run cell to show "In Progress…" during active run | Lines 111–113, 128 |
 | [frontend/scripts/schedules.js](file:///d:/YT/Crawler/frontend/scripts/schedules.js) | Replace `setInterval` with adaptive-rate `armRefresh()` | Line 238 |
-| [frontend/pages/crawls.html](file:///d:/YT/Crawler/frontend/pages/crawls.html) | Add `visibleTasks` filter to hide paused-schedule historical tasks | After fetch, before render |
+| [frontend/pages/crawls.html](file:///d:/YT/Crawler/frontend/pages/crawls.html) | Add `visibleTasks` filter to hide all paused-schedule tasks while preserving manual/orphaned tasks | After fetch, before render |
 | [frontend/pages/crawls.html](file:///d:/YT/Crawler/frontend/pages/crawls.html) | Update Mode badge to show "scheduled" vs "manual" | Line 591 |
 | [frontend/scripts/app.js](file:///d:/YT/Crawler/frontend/scripts/app.js) | Slice `allTasks` to 5 for table, keep full array for stats | Lines 99–108 |
 | [frontend/scripts/app.js](file:///d:/YT/Crawler/frontend/scripts/app.js) | Add "scheduled" tag in name cell for dashboard table | Line 147–185 area |
 | [frontend/styles/styles.css](file:///d:/YT/Crawler/frontend/styles/styles.css) (or `<style>` blocks) | Add `.running-now-badge`, `@keyframes pulse-badge`, `.sched-tag` | New CSS rules |
+| [frontend/pages/crawls.html](file:///d:/YT/Crawler/frontend/pages/crawls.html), [frontend/scripts/schedules.js](file:///d:/YT/Crawler/frontend/scripts/schedules.js), [frontend/scripts/app.js](file:///d:/YT/Crawler/frontend/scripts/app.js), [frontend/scripts/reports.js](file:///d:/YT/Crawler/frontend/scripts/reports.js) | Replace unsafe dynamic `innerHTML` interpolation with DOM APIs or escaped values; validate dynamic URLs | All dynamic rendering paths |
 
 ---
 
@@ -634,12 +689,36 @@ Add CSS for `.sched-tag` to `styles.css`:
 | Task has no `schedule_id` | `schedule_state: "manual"` → always shown on Crawls page | Change 1 explicit task state |
 | Dashboard loads with 200 historical tasks | Table shows 5, stats reflect 200 | Change 5A |
 | Schedule has `has_active_run: true` but is paused (enabled=false) | Appears in **Paused** tab with a running badge | Change 3A toggle-based filter |
+| User clicks Run Now for a paused schedule | Schedule remains in Paused, shows a running badge, and creates one task without enabling future automatic runs | Issue 3 retained schedule + explicit manual dispatch |
 | Schedule transitions from running to done | Next auto-refresh (≤5s) clears the "Running" badge | Change 3D adaptive refresh |
-| Two concurrent runs for same schedule | `has_active_run` is `true` as long as ANY active task exists for that schedule | Change 2 — iterates all tasks |
+| Concurrent scheduler and Run Now requests for the same schedule | Exactly one task is created; the losing request returns `409` and creates no orphan task | Issue 6 atomic claim + Change 2 `has_active_run` |
 
 ---
 
 ## Detailed Execution Steps (In Order)
+
+### Step 0 — Establish the One-Time Schedule Contract
+
+Before changing the frontend or scheduler routes, update the schedule request and persistence contract:
+
+- Accept `run_at` and `timezone` on create and update requests.
+- Treat `frequency = "once"` as the active schedule type.
+- Normalize naive `datetime-local` values from Asia/Kolkata local time to UTC.
+- Reject missing, malformed, or past `run_at` values.
+- Persist `run_at`, `timezone`, `next_run_at`, and `automatic_dispatched`.
+- Keep `cron_expr` parsing only for legacy records; do not render or require it in the active UI.
+- Preserve one-time schedule rows after dispatch and after worker completion.
+
+### Required deletion-path correction
+
+Remove both automatic schedule deletions from `backend/api/server.py`:
+
+1. The `schedule_manager.delete(sched["id"])` call in `_schedule_checker_loop()` after `claim_due_schedule()` succeeds.
+2. The `schedule_manager.delete(sched_id)` call in `run_schedule_now()` after `claim_schedule()` succeeds.
+
+Neither execution path may delete a schedule. They must update its dispatch fields and retain the row for Active/Paused visibility and final status reporting. `schedule_manager.delete()` remains valid only for the explicit `DELETE /api/schedules/{sched_id}` user action.
+
+The API and storage tests must verify this contract before the visibility changes are implemented.
 
 ### Step 1 — Backend: Enrich `GET /api/tasks`
 
@@ -862,7 +941,7 @@ armRefresh();
 
 ---
 
-### Step 4 — Frontend: `crawls.html` — Filter Paused-Schedule Historical Tasks
+### Step 4 — Frontend: `crawls.html` — Filter All Paused-Schedule Tasks
 
 Open [frontend/pages/crawls.html](file:///d:/YT/Crawler/frontend/pages/crawls.html).
 
@@ -970,6 +1049,31 @@ async function fetchTasks() {
 
 ---
 
+## Cross-Cutting Security Change — Safe Frontend Rendering
+
+This security change is required alongside Changes 3–5. It is not optional or limited to the new schedule badge.
+
+### Rendering rules
+
+1. Keep static HTML templates only for fixed markup.
+2. Insert task and schedule values with `textContent` and DOM properties whenever practical.
+3. If a template must remain, define one local `escapeHtml()` helper and escape every dynamic string before interpolation.
+4. Set links with `element.href` only after validating the URL scheme; never interpolate a raw URL into an HTML attribute.
+5. Never interpolate task status, schedule names, URLs, hostnames, errors, report metadata, or external page content into event-handler attributes or executable script.
+
+### Files requiring review
+
+- `frontend/pages/crawls.html` — inline task rows, error messages, and task details.
+- `frontend/scripts/schedules.js` — schedule names, URLs, statuses, and running badges.
+- `frontend/scripts/app.js` — dashboard hostname, URL, status, and scheduled tag.
+- `frontend/scripts/reports.js` — report domains, page titles, contacts, metadata, and download labels.
+
+### Required security tests
+
+Render values containing `<script>alert(1)</script>`, `"><img src=x onerror=alert(1)>`, and `javascript:` URLs. Verify they appear as text or are rejected and never execute. These tests must cover both API-provided values and user-entered schedule names/URLs.
+
+---
+
 ## Final Acceptance Checklist
 
 - [ ] `GET /api/schedules` response includes `has_active_run: true/false` for every schedule
@@ -980,6 +1084,7 @@ async function fetchTasks() {
 - [ ] Schedules page — "🔄 Running" badge appears in status column when a crawl is live
 - [ ] Schedules page — Last Run cell shows "⏳ In Progress…" during active run
 - [ ] Schedules page — "Run Now" click causes schedule to immediately show "Running" badge on next refresh (≤5s)
+- [ ] Paused schedule — "Run Now" keeps the schedule in Paused, shows the running badge, and does not set `enabled=true`
 - [ ] Crawls page — All tasks from paused schedules are hidden
 - [ ] Crawls page — Manual and orphaned tasks remain visible
 - [ ] Crawls page — Manual crawls always appear
@@ -989,9 +1094,23 @@ async function fetchTasks() {
 - [ ] Dashboard — Pages Crawled, Success Rate, Avg Time stats reflect ALL tasks
 - [ ] Dashboard — "Scheduled" tag appears in name cell for schedule-linked tasks
 - [ ] One-time schedules retain their row after Run Now and automatic dispatch
+- [ ] Automatic scheduler and Run Now paths contain no schedule deletion call
+- [ ] Explicit `DELETE /api/schedules/{sched_id}` remains the only schedule deletion path
 - [ ] One-time schedules have `next_run_at = null` and cannot dispatch twice
+- [ ] Concurrent scheduler and Run Now claims create exactly one task; the losing request returns `409`
+- [ ] A rejected concurrent claim creates no orphan task record
 - [ ] Pausing hides linked tasks from Crawls without cancelling the worker
 - [ ] Resuming reveals linked tasks without creating a duplicate task
 - [ ] Orphaned schedule tasks are explicitly identified and remain visible
 - [ ] Dynamic frontend values are rendered safely without XSS
 - [ ] Concurrency, lifecycle, timezone, visibility, and five-row dashboard tests pass
+- [ ] Scheduler timing tests prove execution stays within the documented tolerance
+- [ ] Scheduler waits are interruptible and wake when an earlier schedule is created or edited
+- [ ] Restart recovery dispatches a missed one-time schedule at most once
+- [ ] Automatic one-time dispatch cannot repeat through refresh, restart, or a later scheduler tick
+- [ ] Run Now is allowed after a prior task is completed, failed, or cancelled when no task is active
+- [ ] Run Now is allowed for paused schedules without setting `enabled=true`
+- [ ] Run Now returns `409` only when an active task already exists
+- [ ] Schedule timezone is restricted to `Asia/Kolkata`
+- [ ] Indian local time is converted to UTC exactly once
+- [ ] Persisted UTC `run_at` values do not change when the server timezone changes

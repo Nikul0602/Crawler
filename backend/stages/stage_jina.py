@@ -5,6 +5,11 @@ import logging
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
+from backend.core.cancellation import (
+    CancellationRequested,
+    await_with_cancellation,
+    raise_if_cancelled,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +33,10 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
 
     start = time.perf_counter()
     attempt = CrawlAttempt(stage_name=STAGE_NAME, result=StageResult.FAILED)
+    cancellation_event = getattr(config, "cancellation_event", None)
 
     try:
+        raise_if_cancelled(cancellation_event)
         import httpx
 
         # Construct the Jina reader URL
@@ -50,7 +57,10 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
             timeout=httpx.Timeout(config.timeout + 10),  # Extra buffer for Jina processing
             follow_redirects=True,
         ) as client:
-            response = await client.get(jina_url, headers=headers)
+            response = await await_with_cancellation(
+                client.get(jina_url, headers=headers), cancellation_event
+            )
+            raise_if_cancelled(cancellation_event)
 
             if response.status_code == 200 and len(response.text) >= config.min_content_length:
                 elapsed = time.perf_counter() - start
@@ -77,6 +87,8 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
             attempt.error_message = f"Status {response.status_code}, length {len(response.text)}"
             logger.warning(f"[{STAGE_NAME}] ⚠️ {attempt.error_message}")
 
+    except CancellationRequested:
+        raise
     except ImportError:
         attempt.error_message = "httpx not installed"
         logger.error(f"[{STAGE_NAME}] ❌ httpx not installed")
