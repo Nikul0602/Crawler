@@ -11,8 +11,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional, Literal
 
-from fastapi import FastAPI, BackgroundTasks, HTTPException, Query
-from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
+from fastapi import FastAPI, BackgroundTasks, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
@@ -37,6 +39,7 @@ from backend.discovery.url_utils import extract_base_domain, normalize_url
 from backend.services.url_validator import validate_crawl_url
 from backend.services.claim_lock import global_claim_lock
 from backend.services.exceptions import ScheduleConflictError, ScheduleNotFoundError
+from backend.api.auth import SESSION_COOKIE, configured_token, is_authenticated, same_origin_request
 
 logger = logging.getLogger(__name__)
 
@@ -262,6 +265,12 @@ class Scheduler:
 
 
 scheduler = Scheduler()
+try:
+    MAX_ACTIVE_CRAWLS = max(1, int(os.getenv("MAX_ACTIVE_CRAWLS", "2")))
+except ValueError:
+    MAX_ACTIVE_CRAWLS = 2
+MAX_QUEUED_CRAWLS = 50
+crawl_semaphore = asyncio.Semaphore(MAX_ACTIVE_CRAWLS)
 
 
 # ── Lifespan (startup / shutdown + scheduler loop) ────────────────────────────
@@ -302,6 +311,57 @@ async def lifespan(app: FastAPI):
 # ── Application ───────────────────────────────────────────────────────────────
 
 app = FastAPI(title="CrawlMaster API", lifespan=lifespan)
+
+
+class SecurityMiddleware(BaseHTTPMiddleware):
+    """Apply authentication, CSRF checks, and browser security headers."""
+
+    async def dispatch(self, request: Request, call_next):
+        path = request.url.path
+        token_configured = bool(configured_token())
+        is_login = path == "/api/auth/login" or path == "/login"
+
+        if token_configured and not is_login and path.startswith("/api/"):
+            if not is_authenticated(request):
+                return JSONResponse({"detail": "Authentication required"}, status_code=401)
+            if (
+                request.method in {"POST", "PUT", "PATCH", "DELETE"}
+                and not request.headers.get("authorization")
+                and not request.headers.get("x-requested-with")
+                and not same_origin_request(request)
+            ):
+                return JSONResponse({"detail": "CSRF protection rejected the request"}, status_code=403)
+
+        if token_configured and not is_login and path in {"/", "/crawls", "/reports", "/schedules", "/settings"}:
+            if not is_authenticated(request):
+                return RedirectResponse("/login", status_code=307)
+
+        response = await call_next(request)
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        response.headers.setdefault(
+            "Content-Security-Policy-Report-Only",
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+            "script-src 'self'; connect-src 'self'",
+        )
+        return response
+
+
+app.add_middleware(SecurityMiddleware)
+cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CRAWLMASTER_CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
+if cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
+    )
 
 # Ensure static files directory exists (may run before lifespan on some setups)
 FRONTEND_DIR.mkdir(exist_ok=True)
@@ -387,6 +447,10 @@ class SettingsUpdateRequest(BaseModel):
     polling_interval: Optional[Literal[0, 2, 5, 10]] = None
 
 
+class LoginRequest(BaseModel):
+    token: str
+
+
 # ── Crawl background task ─────────────────────────────────────────────────────
 
 def background_crawl_task(task_id: str, req: CrawlRequest):
@@ -423,7 +487,8 @@ async def _run_crawl_worker(task_id: str, req: CrawlRequest):
     if worker is not None and worker_registry.get(task_id) is None:
         worker_registry.add(task_id, worker)
     try:
-        await asyncio.to_thread(background_crawl_task, task_id, req)
+        async with crawl_semaphore:
+            await asyncio.to_thread(background_crawl_task, task_id, req)
     finally:
         event = cancellation_registry.get(task_id)
         task = task_manager.get_task(task_id) or {}
@@ -459,7 +524,7 @@ async def _async_crawl_task(task_id: str, req: CrawlRequest):
             timeout=saved.get("timeout", 30),
             enable_crawl4ai=saved.get("enable_crawl4ai", True),
             enable_scrapling=saved.get("enable_scrapling", True),
-            enable_jina=saved.get("enable_jina", True),
+            enable_jina=saved.get("enable_jina", False),
             enable_curl_tls=saved.get("enable_curl_tls", True),
             enable_curl_rotated=saved.get("enable_curl_rotated", True),
             enable_httpx=saved.get("enable_httpx", True),
@@ -575,8 +640,31 @@ async def _async_crawl_task(task_id: str, req: CrawlRequest):
 
 # ── Crawl ─────────────────────────────────────────────────────────────────────
 
+@app.post("/api/auth/login")
+def login(req: LoginRequest):
+    expected = configured_token()
+    if not expected:
+        return {"authenticated": True, "auth_required": False}
+    import hmac
+    if not hmac.compare_digest(req.token, expected):
+        raise HTTPException(status_code=401, detail="Invalid token")
+    response = JSONResponse({"authenticated": True, "auth_required": True})
+    response.set_cookie(
+        SESSION_COOKIE,
+        expected,
+        httponly=True,
+        samesite="strict",
+        secure=os.getenv("CRAWLMASTER_COOKIE_SECURE", "0").lower() in {"1", "true", "yes"},
+    )
+    return response
+
 @app.post("/api/crawl")
 async def start_crawl(req: CrawlRequest, background_tasks: BackgroundTasks):
+    queued = sum(
+        1 for task in task_manager.get_all_tasks() if task.get("status") == "Queued"
+    )
+    if queued >= MAX_QUEUED_CRAWLS:
+        raise HTTPException(status_code=429, detail="Crawl queue is full")
     try:
         req.url = validate_crawl_url(req.url)
     except ValueError as exc:
@@ -661,12 +749,15 @@ def cancel_task(task_id: str):
 
 @app.post("/api/tasks/{task_id}/rerun")
 async def rerun_task(task_id: str, background_tasks: BackgroundTasks):
-    cfg = task_manager.rerun_task(task_id)
     original = task_manager.get_task(task_id)
     if not original:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    url = original["url"]
+    try:
+        url = validate_crawl_url(original["url"])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    cfg = task_manager.rerun_task(task_id)
     cfg = cfg or {}
     req = CrawlRequest(
         url=url,
@@ -992,6 +1083,10 @@ def clear_task_checkpoint(task_id: str):
 
 
 # ── Page routes ───────────────────────────────────────────────────────────────
+
+@app.get("/login", response_class=HTMLResponse)
+def read_login():
+    return _serve_html("login.html")
 
 def _serve_html(filename: str) -> str:
     with open(FRONTEND_DIR / "pages" / filename, "r", encoding="utf-8") as f:

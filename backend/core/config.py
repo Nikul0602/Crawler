@@ -18,14 +18,14 @@ class PipelineConfig:
     # --- Stage Toggles ---
     enable_crawl4ai: bool = True
     enable_scrapling: bool = True
-    enable_jina: bool = True
+    enable_jina: bool = False
     enable_curl_tls: bool = True
     enable_curl_rotated: bool = True
     enable_httpx: bool = True
 
     # --- Crawl4AI Config ---
     crawl4ai_headless: bool = True
-    crawl4ai_wait_for: str = ""      # CSS selector to wait for (e.g., ".job-listing")
+    crawl4ai_wait_for: str = ""      # CSS selector to wait for (e.g., ".main-content")
     crawl4ai_js_code: str = ""       # JS to execute before extraction
     crawl4ai_wait_seconds: float = 3.0
 
@@ -63,47 +63,8 @@ class PipelineConfig:
         "Upgrade-Insecure-Requests": "1",
     })
 
-    # --- IT Job Keywords ---
-    it_keywords: list[str] = field(default_factory=lambda: [
-        # Roles
-        "software engineer", "software developer", "web developer",
-        "frontend", "front-end", "backend", "back-end", "full stack",
-        "fullstack", "devops", "sre", "site reliability",
-        "data engineer", "data scientist", "data analyst",
-        "machine learning", "ml engineer", "ai engineer",
-        "cloud engineer", "cloud architect", "solutions architect",
-        "systems engineer", "network engineer", "security engineer",
-        "cybersecurity", "information security", "infosec",
-        "database administrator", "dba", "platform engineer",
-        "qa engineer", "quality assurance", "test engineer", "sdet",
-        "mobile developer", "ios developer", "android developer",
-        "product manager", "technical program manager",
-        "scrum master", "agile coach",
-        "ui/ux", "ux designer", "ui designer",
-        "technical writer", "developer advocate",
-        "it support", "it administrator", "system administrator",
-        "help desk", "desktop support",
-        "business analyst", "business intelligence",
-        "erp", "sap", "salesforce",
-        # Technologies (appearing in titles)
-        "python", "java", "javascript", "typescript", "react",
-        "angular", "vue", "node.js", "golang", "rust", "c++",
-        "kubernetes", "docker", "aws", "azure", "gcp",
-        "terraform", "jenkins", "ci/cd",
-        "sql", "nosql", "mongodb", "postgresql",
-        "linux", "unix",
-    ])
-
-    it_department_keywords: list[str] = field(default_factory=lambda: [
-        "engineering", "technology", "it", "information technology",
-        "r&d", "research and development", "product", "platform",
-        "infrastructure", "data", "analytics", "security",
-        "development", "technical", "digital",
-    ])
-
-
 # ═══════════════════════════════════════════════════════════════════════
-# Universal Crawler config (new — does NOT affect legacy PipelineConfig)
+# Crawler config
 # ═══════════════════════════════════════════════════════════════════════
 
 

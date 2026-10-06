@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 pytest.importorskip("playwright")
+pytestmark = pytest.mark.e2e
 
 XSS_NAME = '<img src=x onerror="window.__xss=1">Active <b>sched</b>'
 XSS_URL = 'https://evil.example/<script>window.__xss=1</script>'

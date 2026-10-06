@@ -5,6 +5,7 @@ import logging
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
+from backend.core.net.safe_url import validate_public_url
 from backend.core.cancellation import (
     CancellationRequested,
     await_with_cancellation,
@@ -37,6 +38,7 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
 
     try:
         raise_if_cancelled(cancellation_event)
+        url = validate_public_url(url)
         from curl_cffi.requests import AsyncSession
 
         async with AsyncSession(impersonate=config.curl_impersonate) as session:

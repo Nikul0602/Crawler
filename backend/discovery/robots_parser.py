@@ -9,6 +9,7 @@ from urllib.parse import urlparse, urljoin
 from urllib.robotparser import RobotFileParser
 
 import httpx
+from backend.core.net.safe_url import redirect_url, validate_public_url
 
 logger = logging.getLogger(__name__)
 
@@ -48,14 +49,22 @@ class RobotsChecker:
     async def _fetch(self, base_url: str, timeout: int) -> None:
         """Download and parse robots.txt."""
         parsed = urlparse(base_url)
-        robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
+        robots_url = validate_public_url(f"{parsed.scheme}://{parsed.netloc}/robots.txt")
 
         try:
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(timeout),
-                follow_redirects=True,
+                follow_redirects=False,
             ) as client:
                 response = await client.get(robots_url)
+                for _ in range(5):
+                    if response.status_code not in {301, 302, 303, 307, 308}:
+                        break
+                    location = response.headers.get("location")
+                    if not location:
+                        break
+                    robots_url = redirect_url(robots_url, location)
+                    response = await client.get(robots_url)
 
             if response.status_code == 200:
                 content = response.text

@@ -257,7 +257,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const title = task.status === 'Completed' ? 'Crawl Completed!' : 'Crawl Failed';
             const options = {
                 body: `${hostname} finished crawling. Pages: ${task.pages_crawled}`,
-                icon: 'https://cdn-icons-png.flaticon.com/512/1006/1006509.png'
+                icon: '/static/assets/logo.png'
             };
             new Notification(title, options);
         }

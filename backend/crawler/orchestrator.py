@@ -145,6 +145,8 @@ class CrawlOrchestrator:
             return cancellation_event is not None and cancellation_event.is_set()
 
         # Normalize and extract domain
+        from backend.core.net.safe_url import validate_public_url
+        url = validate_public_url(url)
         self._base_url = normalize_url(url)
         self._base_domain = extract_base_domain(self._base_url)
 

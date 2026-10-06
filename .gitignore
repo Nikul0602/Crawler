@@ -38,6 +38,7 @@ tasks.json
 *.log
 logs/
 logs.txt
+tests/*.txt
 
 # ─── Testing ──────────────────────────────────────────────────────────────────
 .pytest_cache/

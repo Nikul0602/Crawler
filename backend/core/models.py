@@ -1,4 +1,4 @@
-"""Data models for the job crawler pipeline."""
+"""Data models for the crawl pipeline and website reports."""
 
 from __future__ import annotations
 
@@ -46,40 +46,8 @@ class CrawlResponse:
         return self.markdown or self.text or self.html
 
 
-@dataclass
-class JobListing:
-    """A single parsed job listing."""
-    title: str
-    company: str = ""
-    location: str = ""
-    url: str = ""
-    description: str = ""
-    job_type: str = ""          # Full-time, Part-time, Contract
-    experience_level: str = ""  # Junior, Mid, Senior
-    date_posted: str = ""
-    salary: str = ""
-    department: str = ""
-    is_it_role: bool = False
-    source_url: str = ""
-    extracted_at: str = field(default_factory=lambda: datetime.now().isoformat())
-
-    def __str__(self) -> str:
-        parts = [f"📋 {self.title}"]
-        if self.company:
-            parts.append(f"   🏢 {self.company}")
-        if self.location:
-            parts.append(f"   📍 {self.location}")
-        if self.job_type:
-            parts.append(f"   💼 {self.job_type}")
-        if self.salary:
-            parts.append(f"   💰 {self.salary}")
-        if self.url:
-            parts.append(f"   🔗 {self.url}")
-        return "\n".join(parts)
-
-
 # ═══════════════════════════════════════════════════════════════════════
-# Universal Crawler models (new — does NOT affect legacy JobListing flow)
+# Website crawl models
 # ═══════════════════════════════════════════════════════════════════════
 
 

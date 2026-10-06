@@ -4,7 +4,7 @@
   <img src="frontend/assets/logo.png" alt="CrawlMaster logo" width="280">
 </p>
 
-CrawlMaster is a Python website crawler with a FastAPI dashboard. It supports full-site content crawling, legacy IT-job extraction, report browsing, recurring schedules, settings management, task monitoring, and cooperative crawl cancellation.
+CrawlMaster is a Python website crawler with a FastAPI dashboard. It supports full-site content crawling, report browsing, recurring schedules, settings management, task monitoring, and cooperative crawl cancellation.
 
 ## Current system
 
@@ -61,7 +61,7 @@ Crawler/
 │   ├── core/                       Config, models, and fallback pipeline
 │   ├── crawler/                    Queue, orchestration, and checkpoints
 │   ├── discovery/                  Robots, sitemaps, links, and navigation
-│   ├── extraction/                 Content, contacts, metadata, and jobs
+│   ├── extraction/                 Content, contacts, and metadata
 │   ├── exporters/                  Markdown and JSON exporters
 │   ├── services/                   Tasks, schedules, settings, reports,
 │   │                               storage, cancellation, and URL validation
@@ -109,6 +109,21 @@ For browser-based stages, install the browser runtime if required:
 crawl4ai-setup
 ```
 
+## Security and deployment
+
+The dashboard binds to `127.0.0.1:8000` by default. To bind to another
+interface, set `CRAWLMASTER_TOKEN` and pass an explicit `--host` and `--port`;
+non-loopback startup is refused without authentication. API requests accept
+`Authorization: Bearer <token>` or the secure login cookie. Configure allowed
+cross-origin clients with `CRAWLMASTER_CORS_ORIGINS` rather than using a
+wildcard.
+
+Crawl targets and redirect destinations are checked against private, loopback,
+link-local, reserved, and metadata addresses. Jina is disabled by default;
+when enabled, the target URL is sent to the Jina Reader service. Configure
+`JINA_API_KEY` and `CRAWLMASTER_SECRET_KEY` through the environment, not in
+`data/settings.json`.
+
 ## CLI usage
 
 ### Universal website crawl
@@ -136,14 +151,16 @@ Important universal options:
 | `--output` | `./output` | Report output directory |
 | `--format` | `markdown json` | Output formats |
 
-### Legacy IT job mode
+The former IT-job mode was removed in v0.1.0. Use the normal website crawl mode;
+career pages that expose JSON-LD continue to have that data captured in
+`pages[].structured_data[]`.
+
+### Recipes
+
+Extract JSON-LD job postings from a crawl report:
 
 ```powershell
-python main.py https://company.example/careers --mode jobs
-python main.py https://company.example/careers --mode jobs --all-jobs
-python main.py https://company.example/careers --mode jobs --jobs-output json
-python main.py https://company.example/careers --mode jobs --disable-browser
-python main.py https://company.example/careers --mode jobs --jina-key YOUR_KEY
+python -c "import json, sys; d=json.load(open(sys.argv[1], encoding='utf-8')); print([x for p in d['pages'] for x in p.get('structured_data', []) if x.get('@type') == 'JobPosting'])" output/example.com/data.json
 ```
 
 ## Dashboard
@@ -285,7 +302,7 @@ Current tests cover basic atomic JSON storage, schedule claiming, and unsafe URL
 
 ## Security and deployment notes
 
-- The dashboard is intended for local use. The `main.py --mode server` launcher currently binds Uvicorn to `0.0.0.0`; restrict this before using it on an untrusted network, or change the host to `127.0.0.1`.
+- The dashboard is intended for local use. The `main.py --mode server` launcher binds to `127.0.0.1` by default and requires authentication before using a non-loopback host.
 - Do not commit `data/`, `output/`, checkpoints, task history, schedules, settings, or API keys.
 - URL validation blocks unsupported schemes and common private/loopback destinations. Redirect and DNS-rebinding protection still requires verification before exposing the service to untrusted users.
 - Cancellation is cooperative and depends on finite network/browser timeouts.

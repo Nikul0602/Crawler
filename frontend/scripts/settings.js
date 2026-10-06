@@ -92,11 +92,15 @@ document.addEventListener('DOMContentLoaded', () => {
             // Pipeline
             stageCrawl4ai.checked = data.enable_crawl4ai ?? true;
             stageScrapling.checked = data.enable_scrapling ?? true;
-            stageJina.checked = data.enable_jina ?? true;
+            stageJina.checked = data.enable_jina ?? false;
             stageCurlTls.checked = data.enable_curl_tls ?? true;
             stageCurlRotated.checked = data.enable_curl_rotated ?? true;
             stageHttpx.checked = data.enable_httpx ?? true;
             settJinaKey.value = data.jina_key_masked || '';
+            if (data.jina_key_managed_by_env) {
+                settJinaKey.disabled = true;
+                settJinaKey.placeholder = 'Managed by JINA_API_KEY';
+            }
 
             // Appearance
             settTheme.value = data.theme || localStorage.getItem('crawlmaster-theme') || 'light';
