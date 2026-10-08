@@ -9,7 +9,7 @@ from typing import Optional
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
-from backend.core.cancellation import CancellationRequested
+from backend.core.cancellation_utils import CancellationRequested
 from backend.stages import (
     stage_crawl4ai,
     stage_scrapling,
@@ -131,4 +131,3 @@ class CrawlPipeline:
             url=url,
             attempts=all_attempts,
         )
-

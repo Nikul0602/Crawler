@@ -28,11 +28,12 @@ from backend.services.task_manager import task_manager
 from backend.services.settings_manager import settings_manager
 from backend.services.schedule_manager import schedule_manager
 from backend.services.report_manager import report_manager
-from backend.services.cancellation import (
+from backend.services.worker_registry import (
     cancellation_registry,
     worker_registry,
 )
 from backend.core.config import PipelineConfig, CrawlerConfig
+from backend.core.defaults import DEFAULTS, LIMITS
 from backend.crawler.orchestrator import CrawlOrchestrator
 from backend.exporters.markdown_report import generate_markdown_report
 from backend.exporters.json_export import export_json
@@ -99,11 +100,14 @@ def build_crawl_request(schedule: dict) -> "CrawlRequest":
 
     return CrawlRequest(
         url=url,
-        max_pages=_clamp(cfg.get("max_pages"), 200, 1, 5000, int),
-        max_depth=_clamp(cfg.get("max_depth"), 5, 1, 20, int),
-        max_time=_clamp(cfg.get("max_time"), 30, 1, 1440, int),
-        delay=_clamp(cfg.get("delay"), 1.5, 0.0, 60.0, float),
-        concurrent=_clamp(cfg.get("concurrent"), 3, 1, 20, int),
+        max_pages=_clamp(cfg.get("max_pages"), DEFAULTS.max_pages, *LIMITS["max_pages"], int),
+        max_depth=_clamp(cfg.get("max_depth"), DEFAULTS.max_depth, *LIMITS["max_depth"], int),
+        max_time=_clamp(cfg.get("max_time"), DEFAULTS.max_time, *LIMITS["max_time"], int),
+        delay=_clamp(cfg.get("delay"), DEFAULTS.delay, *LIMITS["delay"], float),
+        concurrent=_clamp(cfg.get("concurrent"), DEFAULTS.concurrent, *LIMITS["concurrent"], int),
+        max_discovered_urls=_clamp(cfg.get("max_discovered_urls"), DEFAULTS.max_discovered_urls, *LIMITS["max_discovered_urls"], int),
+        timeout=_clamp(cfg.get("timeout"), DEFAULTS.timeout, *LIMITS["timeout"], int),
+        cancellation_grace_seconds=_clamp(cfg.get("cancellation_grace_seconds"), DEFAULTS.cancellation_grace_seconds, *LIMITS["cancellation_grace_seconds"], int),
         no_robots=bool(cfg.get("no_robots", False)),
     )
 
@@ -115,6 +119,9 @@ def _task_config_from_request(req: "CrawlRequest") -> dict:
         "max_time": req.max_time,
         "delay": req.delay,
         "concurrent": req.concurrent,
+        "max_discovered_urls": req.max_discovered_urls,
+        "timeout": req.timeout,
+        "cancellation_grace_seconds": req.cancellation_grace_seconds,
         "no_robots": req.no_robots,
     }
 
@@ -436,11 +443,14 @@ def _report_lock(domain: str) -> threading.Lock:
 
 class CrawlRequest(BaseModel):
     url: str
-    max_pages: Optional[int] = Field(default=None, ge=1, le=5000)
-    max_depth: Optional[int] = Field(default=None, ge=1, le=20)
-    max_time: Optional[int] = Field(default=None, ge=1, le=1440)
-    delay: Optional[float] = Field(default=None, ge=0.0, le=60.0)
-    concurrent: Optional[int] = Field(default=None, ge=1, le=20)
+    max_pages: Optional[int] = Field(default=None, ge=LIMITS["max_pages"][0], le=LIMITS["max_pages"][1])
+    max_depth: Optional[int] = Field(default=None, ge=LIMITS["max_depth"][0], le=LIMITS["max_depth"][1])
+    max_time: Optional[int] = Field(default=None, ge=LIMITS["max_time"][0], le=LIMITS["max_time"][1])
+    delay: Optional[float] = Field(default=None, ge=LIMITS["delay"][0], le=LIMITS["delay"][1])
+    concurrent: Optional[int] = Field(default=None, ge=LIMITS["concurrent"][0], le=LIMITS["concurrent"][1])
+    max_discovered_urls: Optional[int] = Field(default=None, ge=LIMITS["max_discovered_urls"][0], le=LIMITS["max_discovered_urls"][1])
+    timeout: Optional[int] = Field(default=None, ge=LIMITS["timeout"][0], le=LIMITS["timeout"][1])
+    cancellation_grace_seconds: Optional[int] = Field(default=None, ge=LIMITS["cancellation_grace_seconds"][0], le=LIMITS["cancellation_grace_seconds"][1])
     no_robots: Optional[bool] = None
 
 
@@ -488,6 +498,9 @@ class SettingsUpdateRequest(BaseModel):
     concurrent: Optional[int] = Field(default=None, ge=1, le=20)
     delay: Optional[float] = Field(default=None, ge=0.0, le=60.0)
     max_time: Optional[int] = Field(default=None, ge=1, le=1440)
+    max_discovered_urls: Optional[int] = Field(default=None, ge=LIMITS["max_discovered_urls"][0], le=LIMITS["max_discovered_urls"][1])
+    timeout: Optional[int] = Field(default=None, ge=LIMITS["timeout"][0], le=LIMITS["timeout"][1])
+    cancellation_grace_seconds: Optional[int] = Field(default=None, ge=LIMITS["cancellation_grace_seconds"][0], le=LIMITS["cancellation_grace_seconds"][1])
     respect_robots: Optional[bool] = None
     enable_crawl4ai: Optional[bool] = None
     enable_scrapling: Optional[bool] = None
@@ -568,15 +581,19 @@ async def _async_crawl_task(task_id: str, req: CrawlRequest):
 
         stored = task_manager.get_task(task_id) or {}
         effective = stored.get("request_config") or {}
-        max_pages = effective.get("max_pages", 200)
-        max_depth = effective.get("max_depth", 5)
-        max_time = effective.get("max_time", 30)
-        delay = effective.get("delay", 1.5)
-        concurrent = effective.get("concurrent", 3)
+        max_pages = effective.get("max_pages", DEFAULTS.max_pages)
+        max_depth = effective.get("max_depth", DEFAULTS.max_depth)
+        max_time = effective.get("max_time", DEFAULTS.max_time)
+        max_discovered_urls = effective.get("max_discovered_urls", DEFAULTS.max_discovered_urls)
+        cancellation_grace_seconds = effective.get(
+            "cancellation_grace_seconds", DEFAULTS.cancellation_grace_seconds
+        )
+        delay = effective.get("delay", DEFAULTS.delay)
+        concurrent = effective.get("concurrent", DEFAULTS.concurrent)
         no_robots = effective.get("no_robots", False)
         saved = settings_manager.get_effective_pipeline_config()
         pipeline_config = PipelineConfig(
-            timeout=saved.get("timeout", 30),
+            timeout=effective.get("timeout", saved.get("timeout", DEFAULTS.timeout)),
             enable_crawl4ai=saved.get("enable_crawl4ai", True),
             enable_scrapling=saved.get("enable_scrapling", True),
             enable_jina=saved.get("enable_jina", False),
@@ -584,33 +601,25 @@ async def _async_crawl_task(task_id: str, req: CrawlRequest):
             enable_curl_rotated=saved.get("enable_curl_rotated", True),
             enable_httpx=saved.get("enable_httpx", True),
             jina_api_key=saved.get("jina_api_key", ""),
-            max_response_bytes=5 * 1024 * 1024,
+            max_response_bytes=DEFAULTS.max_response_bytes,
             cancellation_event=cancel_event,
         )
 
         crawler_config = CrawlerConfig(
             max_pages=max_pages,
-            max_discovered_urls=1000,
+            max_discovered_urls=max_discovered_urls,
             max_depth=max_depth,
             max_time_minutes=max_time,
             request_delay=delay,
             max_concurrent=concurrent,
+            cancellation_grace_seconds=cancellation_grace_seconds,
             respect_robots=not no_robots,
             pipeline=pipeline_config,
         )
 
+        crawler_config.checkpoint_file = str(CHECKPOINTS_DIR / f"{task_id}.json")
         orchestrator = CrawlOrchestrator(
-            max_pages=crawler_config.max_pages,
-            max_discovered_urls=crawler_config.max_discovered_urls,
-            max_depth=crawler_config.max_depth,
-            max_time_minutes=crawler_config.max_time_minutes,
-            request_delay=crawler_config.request_delay,
-            max_concurrent=crawler_config.max_concurrent,
-            respect_robots=crawler_config.respect_robots,
-            checkpoint_every=crawler_config.checkpoint_every,
-            checkpoint_file=str(CHECKPOINTS_DIR / f"{task_id}.json"),
-            cancellation_grace_seconds=crawler_config.cancellation_grace_seconds,
-            pipeline_config=pipeline_config,
+            config=crawler_config, pipeline_config=pipeline_config
         )
 
         start_time = datetime.now()
@@ -732,6 +741,9 @@ async def start_crawl(req: CrawlRequest, background_tasks: BackgroundTasks):
         "max_time": req.max_time if req.max_time is not None else defaults["max_time"],
         "delay": req.delay if req.delay is not None else defaults["delay"],
         "concurrent": req.concurrent if req.concurrent is not None else defaults["concurrent"],
+        "max_discovered_urls": req.max_discovered_urls if req.max_discovered_urls is not None else defaults["max_discovered_urls"],
+        "timeout": req.timeout if req.timeout is not None else defaults["timeout"],
+        "cancellation_grace_seconds": req.cancellation_grace_seconds if req.cancellation_grace_seconds is not None else defaults["cancellation_grace_seconds"],
         "no_robots": req.no_robots if req.no_robots is not None else defaults["no_robots"],
     }
     req = CrawlRequest(url=req.url, **request_config)
@@ -827,11 +839,14 @@ async def rerun_task(task_id: str, background_tasks: BackgroundTasks):
     cfg = cfg or {}
     req = CrawlRequest(
         url=url,
-        max_pages=cfg.get("max_pages", 200),
-        max_depth=cfg.get("max_depth", 5),
-        max_time=cfg.get("max_time", 30),
-        delay=cfg.get("delay", 1.5),
-        concurrent=cfg.get("concurrent", 3),
+        max_pages=cfg.get("max_pages", DEFAULTS.max_pages),
+        max_depth=cfg.get("max_depth", DEFAULTS.max_depth),
+        max_time=cfg.get("max_time", DEFAULTS.max_time),
+        delay=cfg.get("delay", DEFAULTS.delay),
+        concurrent=cfg.get("concurrent", DEFAULTS.concurrent),
+        max_discovered_urls=cfg.get("max_discovered_urls", DEFAULTS.max_discovered_urls),
+        timeout=cfg.get("timeout", DEFAULTS.timeout),
+        cancellation_grace_seconds=cfg.get("cancellation_grace_seconds", DEFAULTS.cancellation_grace_seconds),
         no_robots=cfg.get("no_robots", False),
     )
     target_domain = extract_base_domain(normalize_url(url))

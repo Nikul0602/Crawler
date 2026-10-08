@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 
 from backend.paths import CHECKPOINT_FILE, OUTPUT_DIR
+from backend.core.defaults import DEFAULTS
 
 
 @dataclass
@@ -10,9 +11,9 @@ class PipelineConfig:
     """Master configuration for all pipeline stages."""
 
     # --- Global ---
-    timeout: int = 30                # seconds per stage
+    timeout: int = DEFAULTS.timeout   # seconds per stage
     min_content_length: int = 200    # minimum chars to consider content valid
-    max_response_bytes: int = 5 * 1024 * 1024
+    max_response_bytes: int = DEFAULTS.max_response_bytes
     # Runtime-only cooperative cancellation signal; never persisted or exposed.
     cancellation_event: object | None = None
 
@@ -74,15 +75,15 @@ class CrawlerConfig:
     """Configuration for the universal website crawler."""
 
     # Scope limits
-    max_pages: int = 200                # hard cap on successfully crawled pages
-    max_discovered_urls: int = 1000     # hard cap on unique URLs to discover/enqueue
-    max_depth: int = 5                  # max link-follow depth from homepage
-    max_time_minutes: int = 30          # time budget for entire crawl
+    max_pages: int = DEFAULTS.max_pages                # hard cap on successfully crawled pages
+    max_discovered_urls: int = DEFAULTS.max_discovered_urls     # hard cap on unique URLs to discover/enqueue
+    max_depth: int = DEFAULTS.max_depth                  # max link-follow depth from homepage
+    max_time_minutes: int = DEFAULTS.max_time          # time budget for entire crawl
 
     # Rate limiting
-    request_delay: float = 1.5          # seconds between requests
-    max_concurrent: int = 3             # concurrent fetches
-    cancellation_grace_seconds: int = 30
+    request_delay: float = DEFAULTS.delay          # seconds between requests
+    max_concurrent: int = DEFAULTS.concurrent             # concurrent fetches
+    cancellation_grace_seconds: int = DEFAULTS.cancellation_grace_seconds
 
     # Crawl behaviour
     respect_robots: bool = True         # obey robots.txt

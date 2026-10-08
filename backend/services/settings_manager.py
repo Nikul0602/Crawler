@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from backend.paths import SETTINGS_FILE
+from backend.core.defaults import DEFAULTS, LIMITS
 from backend.services.storage import write_json_atomic, read_json_safe
 from backend.services.secret_store import read_secret, write_secret
 
@@ -18,11 +19,14 @@ _JINA_KEY_MASK = "sk-••••••••"
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     # Crawler defaults
-    "max_pages": 200,
-    "max_depth": 5,
-    "concurrent": 3,
-    "delay": 1.5,
-    "max_time": 30,
+    "max_pages": DEFAULTS.max_pages,
+    "max_depth": DEFAULTS.max_depth,
+    "concurrent": DEFAULTS.concurrent,
+    "delay": DEFAULTS.delay,
+    "max_time": DEFAULTS.max_time,
+    "max_discovered_urls": DEFAULTS.max_discovered_urls,
+    "timeout": DEFAULTS.timeout,
+    "cancellation_grace_seconds": DEFAULTS.cancellation_grace_seconds,
     "respect_robots": True,
     # Pipeline stage toggles
     "enable_crawl4ai": True,
@@ -103,13 +107,9 @@ class SettingsManager:
                         "Set CRAWLMASTER_SECRET_KEY before storing a Jina API key"
                     )
                 continue
-            if key in {"max_pages", "max_depth", "concurrent", "max_time", "task_retention_days", "task_retention_max"}:
+            if key in {"max_pages", "max_depth", "concurrent", "max_time", "max_discovered_urls", "timeout", "cancellation_grace_seconds", "task_retention_days", "task_retention_max"}:
                 value = int(value)
-                limits = {
-                    "max_pages": (1, 5000), "max_depth": (1, 20),
-                    "concurrent": (1, 20), "max_time": (1, 1440),
-                    "task_retention_days": (1, 3650), "task_retention_max": (1, 100000),
-                }
+                limits = {**LIMITS, "task_retention_days": (1, 3650), "task_retention_max": (1, 100000)}
                 low, high = limits[key]
                 if not low <= value <= high:
                     raise ValueError(f"{key} must be between {low} and {high}")
@@ -154,7 +154,10 @@ class SettingsManager:
         """
         raw = self._load_raw()
         return {
-            "timeout": 30,
+            "timeout": raw.get("timeout", DEFAULTS.timeout),
+            "cancellation_grace_seconds": raw.get(
+                "cancellation_grace_seconds", DEFAULTS.cancellation_grace_seconds
+            ),
             "enable_crawl4ai": raw.get("enable_crawl4ai", True),
             "enable_scrapling": raw.get("enable_scrapling", True),
             "enable_jina": raw.get("enable_jina", False),
@@ -168,11 +171,16 @@ class SettingsManager:
         """Return crawler-relevant settings for use as crawl defaults."""
         raw = self._load_raw()
         return {
-            "max_pages": raw.get("max_pages", DEFAULT_SETTINGS["max_pages"]),
-            "max_depth": raw.get("max_depth", DEFAULT_SETTINGS["max_depth"]),
-            "concurrent": raw.get("concurrent", DEFAULT_SETTINGS["concurrent"]),
-            "delay": raw.get("delay", DEFAULT_SETTINGS["delay"]),
-            "max_time": raw.get("max_time", DEFAULT_SETTINGS["max_time"]),
+            "max_pages": raw.get("max_pages", DEFAULTS.max_pages),
+            "max_depth": raw.get("max_depth", DEFAULTS.max_depth),
+            "concurrent": raw.get("concurrent", DEFAULTS.concurrent),
+            "delay": raw.get("delay", DEFAULTS.delay),
+            "max_time": raw.get("max_time", DEFAULTS.max_time),
+            "max_discovered_urls": raw.get("max_discovered_urls", DEFAULTS.max_discovered_urls),
+            "timeout": raw.get("timeout", DEFAULTS.timeout),
+            "cancellation_grace_seconds": raw.get(
+                "cancellation_grace_seconds", DEFAULTS.cancellation_grace_seconds
+            ),
             "no_robots": not raw.get("respect_robots", True),
         }
 

@@ -20,6 +20,7 @@ import ipaddress
 from dotenv import load_dotenv
 
 from backend.core.config import PipelineConfig, CrawlerConfig
+from backend.core.defaults import DEFAULTS
 from backend.paths import OUTPUT_DIR, migrate_legacy_cli_checkpoint
 from backend.discovery.url_utils import extract_base_domain, normalize_url
 
@@ -71,37 +72,37 @@ def parse_args():
     crawl_group.add_argument(
         "--max-pages",
         type=int,
-        default=200,
+        default=DEFAULTS.max_pages,
         help="Maximum pages to crawl (default: 200)",
     )
     crawl_group.add_argument(
         "--max-discovered-urls",
         type=int,
-        default=1000,
+        default=DEFAULTS.max_discovered_urls,
         help="Maximum unique URLs to discover/enqueue (default: 1000)",
     )
     crawl_group.add_argument(
         "--max-depth",
         type=int,
-        default=5,
+        default=DEFAULTS.max_depth,
         help="Maximum link-follow depth (default: 5)",
     )
     crawl_group.add_argument(
         "--max-time",
         type=int,
-        default=30,
+        default=DEFAULTS.max_time,
         help="Time budget in minutes (default: 30)",
     )
     crawl_group.add_argument(
         "--delay",
         type=float,
-        default=1.5,
+        default=DEFAULTS.delay,
         help="Delay between requests in seconds (default: 1.5)",
     )
     crawl_group.add_argument(
         "--concurrent",
         type=int,
-        default=3,
+        default=DEFAULTS.concurrent,
         help="Max concurrent requests (default: 3)",
     )
     crawl_group.add_argument(
@@ -150,7 +151,7 @@ def parse_args():
     parser.add_argument(
         "--timeout",
         type=int,
-        default=30,
+        default=DEFAULTS.timeout,
         help="Timeout per page fetch in seconds (default: 30)",
     )
     parser.add_argument(
@@ -217,16 +218,7 @@ async def run_universal_crawl(args):
 
     # Create orchestrator
     orchestrator = CrawlOrchestrator(
-        max_pages=crawler_config.max_pages,
-        max_discovered_urls=crawler_config.max_discovered_urls,
-        max_depth=crawler_config.max_depth,
-        max_time_minutes=crawler_config.max_time_minutes,
-        request_delay=crawler_config.request_delay,
-        max_concurrent=crawler_config.max_concurrent,
-        respect_robots=crawler_config.respect_robots,
-        checkpoint_every=crawler_config.checkpoint_every,
-        checkpoint_file=crawler_config.checkpoint_file,
-        pipeline_config=pipeline_config,
+        config=crawler_config, pipeline_config=pipeline_config
     )
 
     # Progress display

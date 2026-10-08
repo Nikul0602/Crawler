@@ -1,16 +1,10 @@
-"""Cancellation helpers shared by network and browser stages.
-
-The crawler uses a thread-safe ``threading.Event`` because crawl workers may
-run outside the FastAPI event-loop thread.  Async stages can still stop
-promptly by racing their operation against an asyncio waiter for that event.
-"""
+"""Cancellation helpers shared by network and browser stages."""
 
 from __future__ import annotations
 
 import asyncio
 import threading
 from typing import Awaitable, TypeVar
-
 
 T = TypeVar("T")
 
@@ -33,25 +27,10 @@ async def _wait_for_event(event: threading.Event) -> None:
         await asyncio.sleep(0.05)
 
 
-async def await_with_cancellation(
-    awaitable: Awaitable[T],
-    event: threading.Event | None,
-) -> T:
-    """Await an operation, cancelling its asyncio task when *event* is set.
-
-    This is effective for async HTTP/browser clients because task cancellation
-    unwinds their context managers and closes the client/page.  Synchronous
-    work submitted to a thread remains subject to that library's own timeout;
-    callers still receive cancellation immediately and must clean up the
-    underlying resource where the library exposes a close method.
-    """
+async def await_with_cancellation(awaitable: Awaitable[T], event: threading.Event | None) -> T:
     if event is None:
         return await awaitable
-
     if event.is_set():
-        # The coroutine expression is created by the caller before this
-        # helper is entered. Close it when cancellation is already set so it
-        # does not produce an unawaited-coroutine warning.
         close = getattr(awaitable, "close", None)
         if callable(close):
             close()
@@ -60,8 +39,7 @@ async def await_with_cancellation(
     cancellation_waiter = asyncio.create_task(_wait_for_event(event))
     try:
         done, _ = await asyncio.wait(
-            {operation, cancellation_waiter},
-            return_when=asyncio.FIRST_COMPLETED,
+            {operation, cancellation_waiter}, return_when=asyncio.FIRST_COMPLETED
         )
         if cancellation_waiter in done and event.is_set():
             operation.cancel()
@@ -74,11 +52,7 @@ async def await_with_cancellation(
         await asyncio.gather(cancellation_waiter, return_exceptions=True)
 
 
-async def sleep_with_cancellation(
-    seconds: float,
-    event: threading.Event | None,
-) -> None:
-    """Sleep while allowing a cancellation event to wake the stage."""
+async def sleep_with_cancellation(seconds: float, event: threading.Event | None) -> None:
     if event is None:
         await asyncio.sleep(seconds)
         return

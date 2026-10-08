@@ -5,7 +5,7 @@ import logging
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
-from backend.core.cancellation import (
+from backend.core.cancellation_utils import (
     CancellationRequested,
     await_with_cancellation,
     raise_if_cancelled,

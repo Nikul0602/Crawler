@@ -36,7 +36,7 @@ class CrawlCancellationRegistry:
 
 
 class CrawlWorkerRegistry:
-    """Track asyncio tasks created for worker-thread crawls."""
+    """Track asyncio tasks created for crawl workers."""
 
     def __init__(self) -> None:
         self._workers: Dict[str, asyncio.Task] = {}

@@ -10,10 +10,11 @@ import logging
 import re
 import threading
 import time
+import warnings
 from datetime import datetime
 
-from backend.core.config import PipelineConfig
-from backend.core.cancellation import CancellationRequested, await_with_cancellation
+from backend.core.config import CrawlerConfig, PipelineConfig
+from backend.core.cancellation_utils import CancellationRequested, await_with_cancellation
 from backend.core.models import CrawlResponse, PageData, WebsiteReport
 from backend.core.pipeline import CrawlPipeline
 
@@ -72,35 +73,70 @@ class CrawlOrchestrator:
 
     def __init__(
         self,
-        max_pages: int = 200,
-        max_discovered_urls: int = 1000,
-        max_depth: int = 5,
-        max_time_minutes: int = 30,
-        request_delay: float = 1.5,
-        max_concurrent: int = 3,
-        respect_robots: bool = True,
-        checkpoint_every: int = 25,
-        checkpoint_file: str = str(CHECKPOINT_FILE),
-        cancellation_grace_seconds: int = 30,
+        config: CrawlerConfig | None = None,
         pipeline_config: PipelineConfig | None = None,
+        checkpoint_file: str | None = None,
+        **legacy_kwargs,
     ):
-        self.max_pages = max_pages
-        self.max_discovered_urls = max_discovered_urls
-        self.max_depth = max_depth
-        self.max_time_seconds = max_time_minutes * 60
-        self.request_delay = request_delay
-        self.max_concurrent = max_concurrent
-        self.respect_robots = respect_robots
-        self.checkpoint_every = checkpoint_every
-        self.cancellation_grace_seconds = cancellation_grace_seconds
+        if config is None:
+            config = CrawlerConfig()
+        if legacy_kwargs:
+            warnings.warn(
+                "Passing crawler options directly to CrawlOrchestrator is deprecated; "
+                "pass CrawlerConfig instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            config_values = {
+                name: legacy_kwargs.pop(name)
+                for name in (
+                    "max_pages", "max_discovered_urls", "max_depth",
+                    "max_time_minutes", "request_delay", "max_concurrent",
+                    "respect_robots", "checkpoint_every",
+                    "cancellation_grace_seconds", "checkpoint_file",
+                )
+                if name in legacy_kwargs
+            }
+            if legacy_kwargs:
+                unknown = ", ".join(sorted(legacy_kwargs))
+                raise TypeError(f"Unexpected CrawlOrchestrator arguments: {unknown}")
+            if config_values:
+                config = CrawlerConfig(
+                    max_pages=config_values.get("max_pages", config.max_pages),
+                    max_discovered_urls=config_values.get("max_discovered_urls", config.max_discovered_urls),
+                    max_depth=config_values.get("max_depth", config.max_depth),
+                    max_time_minutes=config_values.get("max_time_minutes", config.max_time_minutes),
+                    request_delay=config_values.get("request_delay", config.request_delay),
+                    max_concurrent=config_values.get("max_concurrent", config.max_concurrent),
+                    respect_robots=config_values.get("respect_robots", config.respect_robots),
+                    checkpoint_every=config_values.get("checkpoint_every", config.checkpoint_every),
+                    checkpoint_file=config_values.get("checkpoint_file", config.checkpoint_file),
+                    output_dir=config.output_dir,
+                    output_formats=list(config.output_formats),
+                    cancellation_grace_seconds=config_values.get(
+                        "cancellation_grace_seconds", config.cancellation_grace_seconds
+                    ),
+                    pipeline=config.pipeline,
+                )
+
+        self.config = config
+        self.max_pages = config.max_pages
+        self.max_discovered_urls = config.max_discovered_urls
+        self.max_depth = config.max_depth
+        self.max_time_seconds = config.max_time_minutes * 60
+        self.request_delay = config.request_delay
+        self.max_concurrent = config.max_concurrent
+        self.respect_robots = config.respect_robots
+        self.checkpoint_every = config.checkpoint_every
+        self.cancellation_grace_seconds = config.cancellation_grace_seconds
 
         # Sub-components
-        self._pipeline = CrawlPipeline(pipeline_config or PipelineConfig())
+        self._pipeline = CrawlPipeline(pipeline_config or config.pipeline or PipelineConfig())
         self._queue = URLQueue(
-            max_discovered_urls=max_discovered_urls,
-            max_depth=max_depth,
+            max_discovered_urls=config.max_discovered_urls,
+            max_depth=config.max_depth,
         )
-        self._checkpoint = CrawlCheckpoint(checkpoint_file)
+        self._checkpoint = CrawlCheckpoint(checkpoint_file or config.checkpoint_file)
         self._extractor = ContentExtractor()
 
         # Concurrency controls
