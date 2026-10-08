@@ -63,6 +63,9 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
             )
             raise_if_cancelled(cancellation_event)
 
+            if result.success and result.markdown and len(result.markdown.raw_markdown.encode("utf-8")) > config.max_response_bytes:
+                raise ValueError("Response exceeded the configured 5 MB limit")
+
             if result.success and result.markdown and len(result.markdown.raw_markdown) >= config.min_content_length:
                 elapsed = time.perf_counter() - start
                 attempt.result = StageResult.SUCCESS

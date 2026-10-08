@@ -64,6 +64,9 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
             )
             raise_if_cancelled(cancellation_event)
 
+            if len(response.content) > config.max_response_bytes:
+                raise ValueError("Jina response exceeded the configured 5 MB limit")
+
             if response.status_code == 200 and len(response.text) >= config.min_content_length:
                 elapsed = time.perf_counter() - start
                 attempt.result = StageResult.SUCCESS

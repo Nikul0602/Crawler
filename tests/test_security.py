@@ -2,6 +2,9 @@
 
 from fastapi.testclient import TestClient
 
+from backend.api.server import WriteRateLimiter
+from backend.core.net import safe_url
+
 
 def test_security_headers_are_present(api):
     server, *_ = api
@@ -34,3 +37,27 @@ def test_wrong_token_is_rejected(api, monkeypatch):
         "/api/auth/login", json={"token": "wrong-token"}
     )
     assert response.status_code == 401
+
+
+def test_write_rate_limiter_caps_one_client():
+    limiter = WriteRateLimiter(limit=2, window_seconds=60)
+    assert limiter.allow("127.0.0.1")
+    assert limiter.allow("127.0.0.1")
+    assert not limiter.allow("127.0.0.1")
+    assert limiter.allow("127.0.0.2")
+
+
+def test_dns_resolution_rejects_private_rebinding_result(monkeypatch):
+    def fake_getaddrinfo(*args, **kwargs):
+        return [
+            (2, 1, 6, "", ("93.184.216.34", 443)),
+            (2, 1, 6, "", ("127.0.0.1", 443)),
+        ]
+
+    monkeypatch.setattr(safe_url.socket, "getaddrinfo", fake_getaddrinfo)
+    try:
+        safe_url.validate_public_url("https://example.test/")
+    except ValueError as exc:
+        assert "private" in str(exc)
+    else:
+        raise AssertionError("private DNS result was accepted")

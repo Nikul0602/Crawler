@@ -55,6 +55,9 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
 
             html = response.text or ""
 
+            if len(response.content) > config.max_response_bytes:
+                raise ValueError("Response exceeded the configured 5 MB limit")
+
             if response.status_code == 200 and len(html) >= config.min_content_length:
                 # Quick check: is this actual content or a challenge page?
                 if not _is_challenge_page(html):

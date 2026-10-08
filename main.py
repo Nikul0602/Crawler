@@ -20,7 +20,8 @@ import ipaddress
 from dotenv import load_dotenv
 
 from backend.core.config import PipelineConfig, CrawlerConfig
-from backend.paths import OUTPUT_DIR
+from backend.paths import OUTPUT_DIR, migrate_legacy_cli_checkpoint
+from backend.discovery.url_utils import extract_base_domain, normalize_url
 
 load_dotenv()
 
@@ -197,6 +198,10 @@ async def run_universal_crawl(args):
         jina_api_key=os.getenv("JINA_API_KEY") or args.jina_key,
     )
 
+    checkpoint_file = migrate_legacy_cli_checkpoint(
+        extract_base_domain(normalize_url(args.url))
+    )
+
     # Build crawler config
     crawler_config = CrawlerConfig(
         max_pages=args.max_pages,
@@ -206,6 +211,7 @@ async def run_universal_crawl(args):
         request_delay=args.delay,
         max_concurrent=args.concurrent,
         respect_robots=not args.no_robots,
+        checkpoint_file=str(checkpoint_file),
         pipeline=pipeline_config,
     )
 
@@ -330,4 +336,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

@@ -6,6 +6,8 @@ import re
 import threading
 import shutil
 import uuid
+import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -143,6 +145,7 @@ class Scheduler:
         self._wake_event: Optional[asyncio.Event] = None
         self._stop_event: Optional[asyncio.Event] = None
         self._main_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._last_cleanup = 0.0
 
     def reset_for_startup(self, loop: asyncio.AbstractEventLoop) -> None:
         """Create fresh asyncio events when the FastAPI lifespan starts."""
@@ -152,6 +155,14 @@ class Scheduler:
 
     async def loop(self) -> None:
         while not self._stop_event.is_set():
+            now = time.monotonic()
+            if now - self._last_cleanup >= 86400:
+                settings = settings_manager._load_raw()
+                task_manager.cleanup(
+                    retention_days=int(settings.get("task_retention_days", 30)),
+                    retention_max=int(settings.get("task_retention_max", 500)),
+                )
+                self._last_cleanup = now
             # Consume a previous wake before taking the next snapshot.  A
             # schedule change that happens while get_next_due_at() is running
             # remains visible to the following wait instead of being cleared
@@ -281,6 +292,11 @@ async def lifespan(app: FastAPI):
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
+    settings = settings_manager._load_raw()
+    task_manager.cleanup(
+        retention_days=int(settings.get("task_retention_days", 30)),
+        retention_max=int(settings.get("task_retention_max", 500)),
+    )
 
     loop = asyncio.get_running_loop()
     scheduler.reset_for_startup(loop)
@@ -321,6 +337,15 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         token_configured = bool(configured_token())
         is_login = path == "/api/auth/login" or path == "/login"
 
+        if (
+            path.startswith("/api/")
+            and path != "/api/auth/login"
+            and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+        ):
+            client_id = request.client.host if request.client else "unknown"
+            if not _write_rate_limiter.allow(client_id):
+                return JSONResponse({"detail": "Write rate limit exceeded"}, status_code=429)
+
         if token_configured and not is_login and path.startswith("/api/"):
             if not is_authenticated(request):
                 return JSONResponse({"detail": "Authentication required"}, status_code=401)
@@ -346,6 +371,34 @@ class SecurityMiddleware(BaseHTTPMiddleware):
             "script-src 'self'; connect-src 'self'",
         )
         return response
+
+
+class WriteRateLimiter:
+    """Process-local per-client limiter for state-changing API requests."""
+
+    def __init__(self, limit: int = 30, window_seconds: int = 60):
+        self.limit = limit
+        self.window_seconds = window_seconds
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def allow(self, client_id: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            hits = self._hits[client_id]
+            while hits and now - hits[0] >= self.window_seconds:
+                hits.popleft()
+            if len(hits) >= self.limit:
+                return False
+            hits.append(now)
+            return True
+
+
+try:
+    _WRITE_RATE_LIMIT = max(1, int(os.getenv("WRITE_REQUESTS_PER_MINUTE", "30")))
+except ValueError:
+    _WRITE_RATE_LIMIT = 30
+_write_rate_limiter = WriteRateLimiter(_WRITE_RATE_LIMIT)
 
 
 app.add_middleware(SecurityMiddleware)
@@ -445,6 +498,8 @@ class SettingsUpdateRequest(BaseModel):
     jina_api_key: Optional[str] = None
     theme: Optional[Literal["light", "dark", "system"]] = None
     polling_interval: Optional[Literal[0, 2, 5, 10]] = None
+    task_retention_days: Optional[int] = Field(default=None, ge=1, le=3650)
+    task_retention_max: Optional[int] = Field(default=None, ge=1, le=100000)
 
 
 class LoginRequest(BaseModel):
@@ -529,6 +584,7 @@ async def _async_crawl_task(task_id: str, req: CrawlRequest):
             enable_curl_rotated=saved.get("enable_curl_rotated", True),
             enable_httpx=saved.get("enable_httpx", True),
             jina_api_key=saved.get("jina_api_key", ""),
+            max_response_bytes=5 * 1024 * 1024,
             cancellation_event=cancel_event,
         )
 
@@ -716,6 +772,16 @@ def get_all_tasks(limit: Optional[int] = Query(default=None, ge=1, le=1000)):
             t["schedule_enabled"] = enabled
             t["schedule_exists"] = True
     return tasks if limit is None else tasks[:limit]
+
+
+@app.post("/api/tasks/cleanup")
+def cleanup_tasks():
+    settings = settings_manager._load_raw()
+    removed = task_manager.cleanup(
+        retention_days=int(settings.get("task_retention_days", 30)),
+        retention_max=int(settings.get("task_retention_max", 500)),
+    )
+    return {"success": True, "removed": removed}
 
 
 @app.get("/api/tasks/{task_id}")

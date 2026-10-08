@@ -12,6 +12,7 @@ class PipelineConfig:
     # --- Global ---
     timeout: int = 30                # seconds per stage
     min_content_length: int = 200    # minimum chars to consider content valid
+    max_response_bytes: int = 5 * 1024 * 1024
     # Runtime-only cooperative cancellation signal; never persisted or exposed.
     cancellation_event: object | None = None
 
@@ -96,4 +97,3 @@ class CrawlerConfig:
 
     # Pipeline config (reused for per-page fetching)
     pipeline: PipelineConfig = field(default_factory=PipelineConfig)
-

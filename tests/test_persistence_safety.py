@@ -1,0 +1,67 @@
+"""Phase 2 persistence safety tests."""
+
+import json
+from datetime import datetime, timedelta
+
+from backend.crawler.checkpoint import CrawlCheckpoint
+from backend.paths import cli_checkpoint_file
+from backend.services.storage import read_json_safe, write_json_atomic
+from backend.services.task_manager import TaskManager
+
+
+def test_progress_updates_are_debounced(tmp_path):
+    manager = TaskManager(tmp_path / "tasks.json")
+    task_id = manager.create_task("https://example.com")
+    writes = 0
+    original = manager._save_tasks
+
+    def counted_save():
+        nonlocal writes
+        writes += 1
+        original()
+
+    manager._save_tasks = counted_save
+    manager.progress_write_interval = 60
+    manager.update_task(task_id, progress=10, pages_crawled=1)
+    manager.update_task(task_id, progress=20, pages_crawled=2)
+    manager.update_task(task_id, progress=30, pages_crawled=3)
+    assert writes == 1
+    assert manager.get_task(task_id)["progress"] == 30
+    manager.update_task(task_id, status="Completed")
+    assert writes == 2
+
+
+def test_cleanup_removes_old_terminal_tasks_but_keeps_active(tmp_path):
+    manager = TaskManager(tmp_path / "tasks.json")
+    old = manager.create_task("https://old.example")
+    active = manager.create_task("https://active.example")
+    manager.update_task(old, status="Completed", completed_at=(datetime.now() - timedelta(days=40)).isoformat())
+    assert manager.cleanup(retention_days=30, retention_max=500) == 1
+    assert manager.get_task(old) is None
+    assert manager.get_task(active) is not None
+
+
+def test_corrupt_json_is_preserved(tmp_path):
+    path = tmp_path / "tasks.json"
+    path.write_text("{not valid json", encoding="utf-8")
+    assert read_json_safe(path, {}) == {}
+    assert list(tmp_path.glob("tasks.json.corrupt-*"))
+
+
+def test_atomic_write_keeps_backup(tmp_path):
+    path = tmp_path / "settings.json"
+    write_json_atomic(path, {"version": 1})
+    write_json_atomic(path, {"version": 2})
+    assert json.loads(path.read_text(encoding="utf-8"))["version"] == 2
+    assert json.loads(path.with_name("settings.json.bak").read_text(encoding="utf-8"))["version"] == 1
+
+
+def test_checkpoint_corruption_is_preserved(tmp_path):
+    path = tmp_path / "checkpoint.json"
+    path.write_text("broken", encoding="utf-8")
+    assert CrawlCheckpoint(path).load() is None
+    assert list(tmp_path.glob("checkpoint.json.corrupt-*"))
+
+
+def test_cli_checkpoint_is_per_domain():
+    assert cli_checkpoint_file("example.com").name == "cli_example.com.json"

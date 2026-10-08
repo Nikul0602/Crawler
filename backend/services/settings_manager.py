@@ -36,6 +36,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     # UI preferences
     "theme": "light",
     "polling_interval": 2,
+    "task_retention_days": 30,
+    "task_retention_max": 500,
 }
 
 
@@ -101,11 +103,12 @@ class SettingsManager:
                         "Set CRAWLMASTER_SECRET_KEY before storing a Jina API key"
                     )
                 continue
-            if key in {"max_pages", "max_depth", "concurrent", "max_time"}:
+            if key in {"max_pages", "max_depth", "concurrent", "max_time", "task_retention_days", "task_retention_max"}:
                 value = int(value)
                 limits = {
                     "max_pages": (1, 5000), "max_depth": (1, 20),
                     "concurrent": (1, 20), "max_time": (1, 1440),
+                    "task_retention_days": (1, 3650), "task_retention_max": (1, 100000),
                 }
                 low, high = limits[key]
                 if not low <= value <= high:
