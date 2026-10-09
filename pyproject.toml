@@ -50,3 +50,9 @@ markers = [
     "network: touches real network (skipped by default)",
 ]
 filterwarnings = ["error::DeprecationWarning:backend.*"]
+
+[tool.pyrefly]
+project-includes = [
+    "**/*.py*",
+    "**/*.ipynb",
+]
