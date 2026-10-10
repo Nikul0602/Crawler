@@ -1,17 +1,26 @@
 document.getElementById('login-form').addEventListener('submit', async (event) => {
   event.preventDefault();
+  const tokenInput = document.getElementById('token');
   const error = document.getElementById('login-error');
-  error.hidden = true;
-  const token = document.getElementById('token').value;
-  const response = await fetch('/api/auth/login', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({token}),
-  });
-  if (response.ok) {
-    window.location.href = '/';
-    return;
+  if (error) error.hidden = true;
+  if (typeof clearFieldError === 'function') clearFieldError(tokenInput);
+
+  const token = tokenInput.value;
+  try {
+    const data = await apiFetch('/api/auth/login', {
+      method: 'POST',
+      body: { token },
+    });
+    if (data && data.authenticated) {
+      window.location.href = '/';
+      return;
+    }
+  } catch (err) {
+    const msg = err.message || 'Invalid access token.';
+    if (error) {
+      error.textContent = msg;
+      error.hidden = false;
+    }
+    if (typeof setFieldError === 'function') setFieldError(tokenInput, msg);
   }
-  error.textContent = 'Invalid access token.';
-  error.hidden = false;
 });

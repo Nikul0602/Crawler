@@ -1,15 +1,6 @@
 // Reports Page JavaScript
-function showToast(message, type = 'success') {
-    const toast = document.createElement('div');
-    toast.className = `toast toast-${type}`;
-    toast.textContent = message;
-    document.body.appendChild(toast);
-    setTimeout(() => toast.classList.add('visible'), 10);
-    setTimeout(() => {
-        toast.classList.remove('visible');
-        setTimeout(() => toast.remove(), 300);
-    }, 3000);
-}
+// Requires /static/scripts/utils.js (escapeHtml, safeUrl, apiFetch, showToast).
+
 
 document.addEventListener('DOMContentLoaded', () => {
     // Theme toggle

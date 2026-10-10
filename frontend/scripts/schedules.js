@@ -1,16 +1,6 @@
 // Schedules Page JavaScript
-// Requires /static/scripts/utils.js (escapeHtml, safeUrl, formatIST, toISTInputValue).
-function showToast(message, type = 'success') {
-    const toast = document.createElement('div');
-    toast.className = `toast toast-${type}`;
-    toast.textContent = message;
-    document.body.appendChild(toast);
-    setTimeout(() => toast.classList.add('visible'), 10);
-    setTimeout(() => {
-        toast.classList.remove('visible');
-        setTimeout(() => toast.remove(), 300);
-    }, 3000);
-}
+// Requires /static/scripts/utils.js (escapeHtml, safeUrl, formatIST, toISTInputValue, apiFetch, showToast).
+
 
 // Small DOM builder: never interprets strings as HTML.
 function el(tag, props = {}, children = []) {
@@ -285,8 +275,13 @@ document.addEventListener('DOMContentLoaded', () => {
         return tr;
     }
 
+    [schedName, schedUrl, schedRunAt].forEach(input => {
+        if (input) input.addEventListener('input', () => clearFieldError(input));
+    });
+
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        clearFormErrors(form);
         // datetime-local value is a naive wall-clock time; it is interpreted
         // as Indian Standard Time by the backend (never the browser timezone).
         const payload = {
@@ -306,24 +301,22 @@ document.addEventListener('DOMContentLoaded', () => {
         const method = id ? 'PUT' : 'POST';
 
         try {
-            const res = await fetch(url, {
+            await apiFetch(url, {
                 method,
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
+                body: payload
             });
-            if (res.ok) {
-                showToast(id ? 'Schedule updated' : 'Schedule created');
-                closeScheduleModal();
-                loadSchedules();
-            } else {
-                const err = await res.json().catch(() => ({}));
-                const detail = Array.isArray(err.detail)
-                    ? err.detail.map(d => d.msg).join('; ')
-                    : err.detail;
-                showToast(detail || 'Save failed', 'error');
-            }
+            showToast(id ? 'Schedule updated' : 'Schedule created', 'success');
+            closeScheduleModal();
+            loadSchedules();
         } catch (err) {
-            showToast('Network error saving schedule', 'error');
+            if (err.isValidationError || err.status === 422) {
+                if (err.fields) {
+                    if (err.fields.name) setFieldError(schedName, err.fields.name);
+                    if (err.fields.url) setFieldError(schedUrl, err.fields.url);
+                    if (err.fields.run_at_local) setFieldError(schedRunAt, err.fields.run_at_local);
+                }
+            }
+            showToast(err.message || 'Save failed', 'error');
         }
     });
 
