@@ -109,6 +109,12 @@ def create_app() -> FastAPI:
     OUTPUT_DIR.mkdir(exist_ok=True)
     application.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
     application.include_router(router)
+
+    @application.get("/healthz", tags=["system"])
+    @application.get("/health", tags=["system"])
+    async def health_check():
+        return {"status": "ok"}
+
     return application
 
 
