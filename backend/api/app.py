@@ -46,10 +46,13 @@ except ValueError:
     _WRITE_RATE_LIMIT = 30
 _write_rate_limiter = WriteRateLimiter(_WRITE_RATE_LIMIT)
 
+PUBLIC_HEALTH_PATHS = {"/health", "/healthz", "/api/health", "/api/healthz"}
 
 class SecurityMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
+        if path in PUBLIC_HEALTH_PATHS:
+            return await call_next(request)
         token_configured = bool(configured_token())
         is_login = path in {"/api/auth/login", "/login"}
         if path.startswith("/api/") and path != "/api/auth/login" and request.method in {"POST", "PUT", "PATCH", "DELETE"}:

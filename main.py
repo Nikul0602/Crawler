@@ -172,7 +172,7 @@ def parse_args():
     parser.add_argument(
         "--port",
         type=int,
-        default=8000,
+        default=int(os.getenv("PORT", 8000)),
         help="Server port (default: 8000)",
     )
 
@@ -306,7 +306,7 @@ def run_server(reload: bool = False, host: str = "127.0.0.1", port: int = 8000):
     print("="*60 + "\n")
 
     # Fix for Playwright/asyncio NotImplementedError on Windows
-    if sys.platform == "win32":
+    if sys.platform == "win32" and sys.version_info < (3, 14):
         asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
     # Run the FastAPI application from the backend API module
