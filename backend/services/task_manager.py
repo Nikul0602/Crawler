@@ -100,6 +100,8 @@ class TaskManager:
                 "completed_at": None,
                 "duration": None,
                 "error": None,
+                "error_code": None,
+                "error_detail": None,
                 # Extra fields for re-run and report linking
                 "request_config": dict(request_config or {}),
                 "report_domain": None,
