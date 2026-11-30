@@ -10,7 +10,6 @@ Usage (Web Dashboard Server):
     python main.py --mode server
 """
 
-import asyncio
 import argparse
 import logging
 import os
@@ -23,6 +22,7 @@ from backend.core.config import PipelineConfig, CrawlerConfig
 from backend.core.defaults import DEFAULTS
 from backend.paths import OUTPUT_DIR, migrate_legacy_cli_checkpoint
 from backend.discovery.url_utils import extract_base_domain, normalize_url
+from backend.core.runtime import run_async
 
 load_dotenv()
 
@@ -305,12 +305,15 @@ def run_server(reload: bool = False, host: str = "127.0.0.1", port: int = 8000):
     print(f"🌐 Access the dashboard at: http://{host}:{port}")
     print("="*60 + "\n")
 
-    # Fix for Playwright/asyncio NotImplementedError on Windows
-    if sys.platform == "win32" and sys.version_info < (3, 14):
-        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-
-    # Run the FastAPI application from the backend API module
-    uvicorn.run("backend.api.server:app", host=host, port=port, reload=reload)
+    # Let Uvicorn retain its reload supervisor while using the centralized
+    # Proactor-compatible loop factory in the serving process.
+    uvicorn.run(
+        "backend.api.server:app",
+        host=host,
+        port=port,
+        reload=reload,
+        loop="backend.core.runtime:event_loop_factory",
+    )
 
 
 def main():
@@ -323,7 +326,7 @@ def main():
         if not args.url:
             print("Error: URL is required for 'crawl' mode.")
             sys.exit(1)
-        asyncio.run(run_universal_crawl(args))
+        run_async(run_universal_crawl(args))
 
 
 if __name__ == "__main__":

@@ -16,6 +16,15 @@ class StageResult(Enum):
     SKIPPED = "skipped"
 
 
+class ErrorCode(str, Enum):
+    """Stable error categories exposed by the crawl-task API."""
+
+    SSRF_BLOCKED = "ssrf_blocked"
+    TIMEOUT = "timeout"
+    ALL_STAGES_FAILED = "all_stages_failed"
+    INTERNAL = "internal"
+
+
 @dataclass
 class CrawlAttempt:
     """Record of a single stage attempt."""

@@ -35,6 +35,13 @@ def pytest_collection_modifyitems(config, items):
     items.sort(key=lambda item: "test_frontend_xss" in item.nodeid)
 
 
+@pytest.fixture(autouse=True)
+def default_no_auth(monkeypatch):
+    """Ensure tests run in unauthenticated mode by default unless a test sets CRAWLMASTER_TOKEN."""
+    monkeypatch.delenv("CRAWLMASTER_TOKEN", raising=False)
+
+
+
 @pytest.fixture
 def tmp_path():
     """Use a workspace-local temp directory on restricted Windows setups."""

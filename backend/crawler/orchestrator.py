@@ -571,45 +571,21 @@ class CrawlOrchestrator:
             raw_text = response.content or ""
             markdown_text = response.markdown or ""
 
-            # Content extraction
-            page = self._extractor.extract(
-                html=html,
-                url=url,
-                depth=depth,
-                fetch_stage=response.stage_name,
-                markdown_text=markdown_text,
+            # Parsing and extraction are synchronous/CPU-heavy. Keep them off
+            # the server event loop now that crawls run as native coroutines.
+            page, detected_platform = await asyncio.to_thread(
+                self._extract_page_data,
+                html,
+                raw_text,
+                url,
+                depth,
+                response.stage_name,
+                markdown_text,
             )
-
-            # If content extractor got no raw_text but pipeline has text, use that
-            if not page.raw_text and raw_text:
-                page.raw_text = raw_text
-                page.word_count = len(raw_text.split())
-
-            # Contact info
-            contact = extract_contact_info(html, raw_text)
-            page.emails = contact["emails"]
-            page.phones = contact["phones"]
-            page.addresses = contact["addresses"]
-            page.social_links = contact["social_links"]
-
-            # Meta / SEO (B4 fix: assign og_description)
-            meta = extract_meta(html)
-            page.page_title = page.page_title or meta["page_title"]
-            page.meta_description = meta["meta_description"]
-            page.meta_keywords = meta["meta_keywords"]
-            page.og_title = meta["og_title"]
-            page.og_image = meta["og_image"]
-            page.og_description = meta.get("og_description", "")
-            page.canonical_url = meta["canonical_url"]
-            page.language = meta["language"]
-            page.structured_data = meta["structured_data"]
 
             # Platform detection needs the original HTML, not stripped raw_text.
             if self._detected_platform == "unknown":
-                self._detected_platform = self._detect_platform_from_html(
-                    html,
-                    page.structured_data,
-                )
+                self._detected_platform = detected_platform
 
             return page
 
@@ -621,6 +597,46 @@ class CrawlOrchestrator:
                 "depth": depth,
             })
             return None
+
+    def _extract_page_data(
+        self,
+        html: str,
+        raw_text: str,
+        url: str,
+        depth: int,
+        fetch_stage: str,
+        markdown_text: str,
+    ) -> tuple[PageData, str]:
+        """Run synchronous page parsing outside the asyncio event loop."""
+        page = self._extractor.extract(
+            html=html,
+            url=url,
+            depth=depth,
+            fetch_stage=fetch_stage,
+            markdown_text=markdown_text,
+        )
+        if not page.raw_text and raw_text:
+            page.raw_text = raw_text
+            page.word_count = len(raw_text.split())
+
+        contact = extract_contact_info(html, raw_text)
+        page.emails = contact["emails"]
+        page.phones = contact["phones"]
+        page.addresses = contact["addresses"]
+        page.social_links = contact["social_links"]
+
+        meta = extract_meta(html)
+        page.page_title = page.page_title or meta["page_title"]
+        page.meta_description = meta["meta_description"]
+        page.meta_keywords = meta["meta_keywords"]
+        page.og_title = meta["og_title"]
+        page.og_image = meta["og_image"]
+        page.og_description = meta.get("og_description", "")
+        page.canonical_url = meta["canonical_url"]
+        page.language = meta["language"]
+        page.structured_data = meta["structured_data"]
+
+        return page, self._detect_platform_from_html(html, page.structured_data)
 
     # ── Platform detection ─────────────────────────────────────────────
 

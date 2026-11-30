@@ -318,4 +318,6 @@ Current tests cover basic atomic JSON storage, schedule claiming, and unsafe URL
 
 ## License
 
-No license has been specified. This project is currently intended for personal or internal use.
+Copyright (c) 2026 Nikul Prajapati. All rights reserved.
+
+No license is granted for copying, distributing, modifying, selling, or otherwise using this project. A README notice does not replace a formal license or transfer copyright ownership.

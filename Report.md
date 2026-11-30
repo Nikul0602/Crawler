@@ -142,22 +142,27 @@ Pending:
 
 #### Phase 7 — Frontend
 
-Partially completed:
+Partially completed (F3 substantially implemented; remainder blocked or pending):
 
-- **Slice 1 (F3 — Improved API error feedback):** Completed.
-  - Central `apiFetch` in `utils.js` handles envelope parsing, throws typed `ApiError`, and redirects 401 to `/login`.
-  - Accessible `showToast` / `toast` notification system with container and auto-dismiss.
-  - Form field error helpers (`setFieldError`, `clearFieldError`, `clearFormErrors`).
-  - Home crawl form, schedules, reports, settings, and crawls pages updated to use `apiFetch` and `showToast` instead of raw `alert()`.
-  - Deduplicated `showToast` definitions across all scripts.
-  - Form validation with `novalidate` for inline error feedback.
-  - E2E Playwright tests added for 422 error display, red toast notification, and 401 redirect.
+| Requirement | Status | Current State & Evidence |
+|---|---|---|
+| **F1 — Logs drawer, options menu, notification center** | Not complete | Placeholder alerts removed, but no right-side logs drawer (P6 dependent), notification center popover, or full options dropdown. |
+| **F2 — SSE, configurable polling, visibility handling** | Not complete | Polling interval is hardcoded; no `EventSource` (P2 SSE missing), no `visibilitychange` pausing/resumption, no exponential backoff. |
+| **F3 — Central API errors/toasts/401 handling** | Substantially complete | Central `apiFetch`, typed `ApiError`, `showToast`/`toast`, form field-level errors, `novalidate` on crawl form, 401 redirect, non-e2e and e2e tests added. |
+| **F4 — Advanced crawl options** | Not implemented | No collapsible advanced options panel on home form for depth, delay, concurrency, patterns, subdomains. |
+| **F5 — Notification permission on user click** | Not complete | `Notification.requestPermission()` still triggers on load in `app.js` instead of user action in Settings/bell. |
+| **F6 — Jinja shared layout, no inline styles, CSP** | Not complete | Pages remain standalone HTML files; `innerHTML` template strings and inline styles remain; full CSP without `'unsafe-inline'` pending. |
+| **F7 — Central `STATUS_META` map** | Not complete | Status badges and colors are defined ad-hoc per page; centralized metadata mapping for all backend statuses pending. |
+| **F8 — Server-authoritative theme/settings** | Partial | Local theme toggle exists; server reconciliation on load and `prefers-color-scheme` support are incomplete. |
+| **F9 — Full accessibility behavior** | Partial | Basic ARIA labels and live regions added for toasts; full modal focus trap, `Esc` return, dialog semantics, and axe verification pending. |
+| **F10 — Versioned static assets/cache busting** | Not implemented | Static asset URLs lack `?v=` hashes, and immutable cache-control headers are not configured. |
 
-Pending:
+**Blocking Prerequisites from Phase 6 (API Redesign) and Security:**
+Per [Step 7 of the execution guide](file:///d:/YT/Crawler/docs/reports/IMPLEMENTATION_EXECUTION_GUIDE.md#L121) and [Phase 7 of the implementation plan](file:///d:/YT/Crawler/docs/plans/IMPLEMENTATION_PLAN_FROM_ANALYSIS.md#L394), the full frontend implementation depends on:
+1. **P2 (SSE Events):** `GET /api/events` endpoint for live push events instead of polling.
+2. **P6 (Task Logs):** `TaskLogHandler` ring buffer and `GET /api/tasks/{id}/logs` & `GET /api/tasks/{id}/logs/stream` for live log tailing in the F1 drawer.
+3. **S7 (CSP Rules):** Strict CSP enforcement requiring Jinja templates (F6) and zero inline styles/scripts.
 
-- Slice 2: Configurable polling and visibility handling (F2).
-- Slice 3: Replace placeholders and add crawl options (F1, F4, F5).
-- Slice 4: Shared layout, accessibility, and frontend security cleanup (F6, F7, F8, F9, F10).
 
 
 #### Phase 8 — CLI cleanup
