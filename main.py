@@ -1,5 +1,4 @@
-"""
-Main entry point — Universal Website Crawler + Legacy IT Job Crawler.
+"""CrawlMaster command-line and dashboard entry point.
 
 Usage (Universal Crawl — default):
     python main.py https://example.com
@@ -7,23 +6,25 @@ Usage (Universal Crawl — default):
     python main.py https://example.com --max-depth 3 --output ./reports
     python main.py https://example.com --resume
 
-Usage (Legacy IT Job Crawl):
-    python main.py https://company.com/careers --mode jobs
-
 Usage (Web Dashboard Server):
     python main.py --mode server
 """
 
-import asyncio
 import argparse
 import logging
-import json
 import os
 import sys
-from datetime import datetime
+import ipaddress
+
+from dotenv import load_dotenv
 
 from backend.core.config import PipelineConfig, CrawlerConfig
-from backend.paths import OUTPUT_DIR
+from backend.core.defaults import DEFAULTS
+from backend.paths import OUTPUT_DIR, migrate_legacy_cli_checkpoint
+from backend.discovery.url_utils import extract_base_domain, normalize_url
+from backend.core.runtime import run_async
+
+load_dotenv()
 
 
 def setup_logging(verbose: bool = False):
@@ -36,23 +37,34 @@ def setup_logging(verbose: bool = False):
     )
 
 
+def parse_mode(value: str) -> str:
+    """Parse a supported mode and explain the removal of the old job mode."""
+    if value == "jobs":
+        raise argparse.ArgumentTypeError(
+            "The IT job mode was removed in v0.1.0. Use '--mode crawl' "
+            "or check out tag pre-job-removal."
+        )
+    return value
+
+
 def parse_args():
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description="Universal Website Crawler + IT Job Crawler"
+        description="CrawlMaster website crawler and dashboard"
     )
     parser.add_argument(
         "url",
         nargs="?",
-        help="Website URL to crawl (required for crawl/jobs, ignored for server)",
+        help="Website URL to crawl (required for crawl, ignored for server)",
     )
 
     # ── Mode selector ──
     parser.add_argument(
         "--mode",
-        choices=["crawl", "jobs", "server"],
+        type=parse_mode,
+        choices=["crawl", "server"],
         default="crawl",
-        help="Crawl mode: 'crawl' (universal, default), 'jobs' (legacy IT jobs), or 'server' (Web UI)",
+        help="Execution mode: 'crawl' (default) or 'server' (Web UI)",
     )
 
     # ── Universal crawl options ──
@@ -60,37 +72,37 @@ def parse_args():
     crawl_group.add_argument(
         "--max-pages",
         type=int,
-        default=200,
+        default=DEFAULTS.max_pages,
         help="Maximum pages to crawl (default: 200)",
     )
     crawl_group.add_argument(
         "--max-discovered-urls",
         type=int,
-        default=1000,
+        default=DEFAULTS.max_discovered_urls,
         help="Maximum unique URLs to discover/enqueue (default: 1000)",
     )
     crawl_group.add_argument(
         "--max-depth",
         type=int,
-        default=5,
+        default=DEFAULTS.max_depth,
         help="Maximum link-follow depth (default: 5)",
     )
     crawl_group.add_argument(
         "--max-time",
         type=int,
-        default=30,
+        default=DEFAULTS.max_time,
         help="Time budget in minutes (default: 30)",
     )
     crawl_group.add_argument(
         "--delay",
         type=float,
-        default=1.5,
+        default=DEFAULTS.delay,
         help="Delay between requests in seconds (default: 1.5)",
     )
     crawl_group.add_argument(
         "--concurrent",
         type=int,
-        default=3,
+        default=DEFAULTS.concurrent,
         help="Max concurrent requests (default: 3)",
     )
     crawl_group.add_argument(
@@ -117,40 +129,29 @@ def parse_args():
         help="Output formats (default: markdown json)",
     )
 
-    # ── Legacy job crawler options ──
-    jobs_group = parser.add_argument_group("Legacy Job Crawler Options")
-    jobs_group.add_argument(
+    # ── Fetch pipeline options ──
+    fetch_group = parser.add_argument_group("Fetch Pipeline Options")
+    fetch_group.add_argument(
         "--disable-browser",
         action="store_true",
-        help="[jobs mode] Disable browser-based stages (Crawl4AI + Scrapling)",
+        help="Disable browser-based stages (Crawl4AI + Scrapling)",
     )
-    jobs_group.add_argument(
+    fetch_group.add_argument(
         "--disable-jina",
         action="store_true",
-        help="[jobs mode] Disable Jina reader proxy stage",
+        help="Disable the Jina reader proxy stage",
     )
-    jobs_group.add_argument(
+    fetch_group.add_argument(
         "--jina-key",
         default="",
-        help="[jobs mode] Jina API key for higher rate limits",
-    )
-    jobs_group.add_argument(
-        "--all-jobs",
-        action="store_true",
-        help="[jobs mode] Show all jobs, not just IT roles",
-    )
-    jobs_group.add_argument(
-        "--jobs-output",
-        choices=["text", "json"],
-        default="text",
-        help="[jobs mode] Output format (default: text)",
+        help="Jina API key fallback; prefer JINA_API_KEY",
     )
 
     # ── Global options ──
     parser.add_argument(
         "--timeout",
         type=int,
-        default=30,
+        default=DEFAULTS.timeout,
         help="Timeout per page fetch in seconds (default: 30)",
     )
     parser.add_argument(
@@ -162,6 +163,17 @@ def parse_args():
         "--reload",
         action="store_true",
         help="[server mode, development only] Reload on source changes",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Server bind address (default: 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.getenv("PORT", 8000)),
+        help="Server port (default: 8000)",
     )
 
     return parser.parse_args()
@@ -181,6 +193,14 @@ async def run_universal_crawl(args):
     # Build pipeline config
     pipeline_config = PipelineConfig(
         timeout=args.timeout,
+        enable_crawl4ai=not args.disable_browser,
+        enable_scrapling=not args.disable_browser,
+        enable_jina=not args.disable_jina,
+        jina_api_key=os.getenv("JINA_API_KEY") or args.jina_key,
+    )
+
+    checkpoint_file = migrate_legacy_cli_checkpoint(
+        extract_base_domain(normalize_url(args.url))
     )
 
     # Build crawler config
@@ -192,21 +212,13 @@ async def run_universal_crawl(args):
         request_delay=args.delay,
         max_concurrent=args.concurrent,
         respect_robots=not args.no_robots,
+        checkpoint_file=str(checkpoint_file),
         pipeline=pipeline_config,
     )
 
     # Create orchestrator
     orchestrator = CrawlOrchestrator(
-        max_pages=crawler_config.max_pages,
-        max_discovered_urls=crawler_config.max_discovered_urls,
-        max_depth=crawler_config.max_depth,
-        max_time_minutes=crawler_config.max_time_minutes,
-        request_delay=crawler_config.request_delay,
-        max_concurrent=crawler_config.max_concurrent,
-        respect_robots=crawler_config.respect_robots,
-        checkpoint_every=crawler_config.checkpoint_every,
-        checkpoint_file=crawler_config.checkpoint_file,
-        pipeline_config=pipeline_config,
+        config=crawler_config, pipeline_config=pipeline_config
     )
 
     # Progress display
@@ -267,132 +279,11 @@ async def run_universal_crawl(args):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-# Legacy Job Crawl Mode (preserved from original main.py)
-# ═══════════════════════════════════════════════════════════════════════
-
-
-async def run_job_crawl(args):
-    """Run the legacy IT job crawler (original behaviour preserved)."""
-    from backend.core.pipeline import CrawlPipeline
-    from backend.extraction.job_extractor import ITJobExtractor
-    from backend.core.models import JobListing
-
-    # Build configuration
-    config = PipelineConfig(
-        timeout=args.timeout,
-        enable_crawl4ai=not args.disable_browser,
-        enable_scrapling=not args.disable_browser,
-        enable_jina=not args.disable_jina,
-        jina_api_key=args.jina_key,
-    )
-
-    # Create pipeline
-    pipeline = CrawlPipeline(config)
-
-    # Crawl the URL
-    print(f"\n[*] IT Job Crawler -- {args.url}\n")
-    response = await pipeline.crawl(args.url)
-
-    # Print pipeline report
-    pipeline.print_report(response)
-
-    if not response.success:
-        print("FAILED: Could not fetch the page through all 6 stages.")
-        print("   Possible reasons:")
-        print("   - The URL is invalid or the site is down")
-        print("   - All stages were blocked by anti-bot measures")
-        print("   - Network connectivity issues")
-        sys.exit(1)
-
-    # Extract jobs
-    extractor = ITJobExtractor(config)
-
-    if args.all_jobs:
-        all_jobs = extractor.extract(response)
-        extractor_all = ITJobExtractor(config)
-        if response.html:
-            from backend.extraction.job_extractor import ITJobExtractor as IE
-            e = IE(config)
-            all_raw = e._extract_from_html(response.html, response.url)
-            if not all_raw and response.content:
-                all_raw = e._extract_from_text(response.content, response.url)
-            all_raw = e._deduplicate(all_raw)
-            for job in all_raw:
-                e._is_it_job(job)
-            jobs = all_raw
-        else:
-            jobs = all_jobs
-    else:
-        jobs = extractor.extract(response)
-
-    # Output results
-    if args.jobs_output == "json":
-        _output_json(jobs, response)
-    else:
-        _output_text(jobs, response, show_all=args.all_jobs)
-
-
-def _output_text(jobs, response, show_all: bool = False):
-    """Print jobs in human-readable format."""
-    if not jobs:
-        print("No IT job listings found on this page.")
-        print("\nTips:")
-        print("   - Try with --all-jobs to see all listings")
-        print("   - The page might use heavy JavaScript (try enabling browsers)")
-        print("   - The URL might not be a job listing page")
-
-        content = response.content[:500]
-        if content:
-            print(f"\nContent preview (first 500 chars):")
-            print(f"{'-'*40}")
-            print(content)
-            print(f"{'-'*40}")
-        return
-
-    print(f"\n{'='*60}")
-    if show_all:
-        print(f"ALL JOB LISTINGS FOUND: {len(jobs)}")
-    else:
-        print(f"IT JOB LISTINGS FOUND: {len(jobs)}")
-    print(f"{'='*60}\n")
-
-    for i, job in enumerate(jobs, 1):
-        if show_all:
-            it_marker = " [IT]" if job.is_it_role else ""
-            print(f"{i}. {job.title}{it_marker}")
-        else:
-            print(f"{i}. {job.title}")
-
-        if job.location:
-            print(f"   Location: {job.location}")
-        if job.department:
-            print(f"   Dept: {job.department}")
-        if job.job_type:
-            print(f"   Type: {job.job_type}")
-        if job.url:
-            print(f"   URL: {job.url}")
-        print()
-
-
-def _output_json(jobs, response):
-    """Print jobs as JSON."""
-    from dataclasses import asdict
-    output = {
-        "source_url": response.url,
-        "crawl_stage": response.stage_name,
-        "crawled_at": datetime.now().isoformat(),
-        "total_jobs": len(jobs),
-        "jobs": [asdict(job) for job in jobs],
-    }
-    print(json.dumps(output, indent=2, ensure_ascii=False))
-
-
-# ═══════════════════════════════════════════════════════════════════════
 # Entry point
 # ═══════════════════════════════════════════════════════════════════════
 
 
-def run_server(reload: bool = False):
+def run_server(reload: bool = False, host: str = "127.0.0.1", port: int = 8000):
     """Start the FastAPI Web Dashboard."""
     try:
         import uvicorn
@@ -401,19 +292,28 @@ def run_server(reload: bool = False):
         print("Please ensure you are using the 'crawl' virtual environment or run: pip install uvicorn fastapi")
         sys.exit(1)
 
+    try:
+        is_loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        is_loopback = host.lower() in {"localhost", "localhost.localdomain"}
+    if not is_loopback and not os.getenv("CRAWLMASTER_TOKEN", "").strip():
+        print("Error: non-loopback binding requires CRAWLMASTER_TOKEN.", file=sys.stderr)
+        sys.exit(2)
+
     print("\n" + "="*60)
     print("🚀 Starting CrawlMaster Web Dashboard")
-    print("🌐 Access the dashboard at: http://localhost:8000")
+    print(f"🌐 Access the dashboard at: http://{host}:{port}")
     print("="*60 + "\n")
 
-    # Fix for Playwright/asyncio NotImplementedError on Windows
-    import sys
-    import asyncio
-    if sys.platform == "win32":
-        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-
-    # Run the FastAPI application from the backend API module
-    uvicorn.run("backend.api.server:app", host="0.0.0.0", port=8000, reload=reload)
+    # Let Uvicorn retain its reload supervisor while using the centralized
+    # Proactor-compatible loop factory in the serving process.
+    uvicorn.run(
+        "backend.api.server:app",
+        host=host,
+        port=port,
+        reload=reload,
+        loop="backend.core.runtime:event_loop_factory",
+    )
 
 
 def main():
@@ -421,19 +321,13 @@ def main():
     setup_logging(args.verbose)
 
     if args.mode == "server":
-        run_server(reload=args.reload)
-    elif args.mode == "jobs":
-        if not args.url:
-            print("Error: URL is required for 'jobs' mode.")
-            sys.exit(1)
-        asyncio.run(run_job_crawl(args))
+        run_server(reload=args.reload, host=args.host, port=args.port)
     else:
         if not args.url:
             print("Error: URL is required for 'crawl' mode.")
             sys.exit(1)
-        asyncio.run(run_universal_crawl(args))
+        run_async(run_universal_crawl(args))
 
 
 if __name__ == "__main__":
     main()
-

@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 
 from backend.paths import CHECKPOINT_FILE, OUTPUT_DIR
+from backend.core.defaults import DEFAULTS
 
 
 @dataclass
@@ -10,22 +11,23 @@ class PipelineConfig:
     """Master configuration for all pipeline stages."""
 
     # --- Global ---
-    timeout: int = 30                # seconds per stage
+    timeout: int = DEFAULTS.timeout   # seconds per stage
     min_content_length: int = 200    # minimum chars to consider content valid
+    max_response_bytes: int = DEFAULTS.max_response_bytes
     # Runtime-only cooperative cancellation signal; never persisted or exposed.
     cancellation_event: object | None = None
 
     # --- Stage Toggles ---
     enable_crawl4ai: bool = True
     enable_scrapling: bool = True
-    enable_jina: bool = True
+    enable_jina: bool = False
     enable_curl_tls: bool = True
     enable_curl_rotated: bool = True
     enable_httpx: bool = True
 
     # --- Crawl4AI Config ---
     crawl4ai_headless: bool = True
-    crawl4ai_wait_for: str = ""      # CSS selector to wait for (e.g., ".job-listing")
+    crawl4ai_wait_for: str = ""      # CSS selector to wait for (e.g., ".main-content")
     crawl4ai_js_code: str = ""       # JS to execute before extraction
     crawl4ai_wait_seconds: float = 3.0
 
@@ -63,47 +65,8 @@ class PipelineConfig:
         "Upgrade-Insecure-Requests": "1",
     })
 
-    # --- IT Job Keywords ---
-    it_keywords: list[str] = field(default_factory=lambda: [
-        # Roles
-        "software engineer", "software developer", "web developer",
-        "frontend", "front-end", "backend", "back-end", "full stack",
-        "fullstack", "devops", "sre", "site reliability",
-        "data engineer", "data scientist", "data analyst",
-        "machine learning", "ml engineer", "ai engineer",
-        "cloud engineer", "cloud architect", "solutions architect",
-        "systems engineer", "network engineer", "security engineer",
-        "cybersecurity", "information security", "infosec",
-        "database administrator", "dba", "platform engineer",
-        "qa engineer", "quality assurance", "test engineer", "sdet",
-        "mobile developer", "ios developer", "android developer",
-        "product manager", "technical program manager",
-        "scrum master", "agile coach",
-        "ui/ux", "ux designer", "ui designer",
-        "technical writer", "developer advocate",
-        "it support", "it administrator", "system administrator",
-        "help desk", "desktop support",
-        "business analyst", "business intelligence",
-        "erp", "sap", "salesforce",
-        # Technologies (appearing in titles)
-        "python", "java", "javascript", "typescript", "react",
-        "angular", "vue", "node.js", "golang", "rust", "c++",
-        "kubernetes", "docker", "aws", "azure", "gcp",
-        "terraform", "jenkins", "ci/cd",
-        "sql", "nosql", "mongodb", "postgresql",
-        "linux", "unix",
-    ])
-
-    it_department_keywords: list[str] = field(default_factory=lambda: [
-        "engineering", "technology", "it", "information technology",
-        "r&d", "research and development", "product", "platform",
-        "infrastructure", "data", "analytics", "security",
-        "development", "technical", "digital",
-    ])
-
-
 # ═══════════════════════════════════════════════════════════════════════
-# Universal Crawler config (new — does NOT affect legacy PipelineConfig)
+# Crawler config
 # ═══════════════════════════════════════════════════════════════════════
 
 
@@ -112,15 +75,15 @@ class CrawlerConfig:
     """Configuration for the universal website crawler."""
 
     # Scope limits
-    max_pages: int = 200                # hard cap on successfully crawled pages
-    max_discovered_urls: int = 1000     # hard cap on unique URLs to discover/enqueue
-    max_depth: int = 5                  # max link-follow depth from homepage
-    max_time_minutes: int = 30          # time budget for entire crawl
+    max_pages: int = DEFAULTS.max_pages                # hard cap on successfully crawled pages
+    max_discovered_urls: int = DEFAULTS.max_discovered_urls     # hard cap on unique URLs to discover/enqueue
+    max_depth: int = DEFAULTS.max_depth                  # max link-follow depth from homepage
+    max_time_minutes: int = DEFAULTS.max_time          # time budget for entire crawl
 
     # Rate limiting
-    request_delay: float = 1.5          # seconds between requests
-    max_concurrent: int = 3             # concurrent fetches
-    cancellation_grace_seconds: int = 30
+    request_delay: float = DEFAULTS.delay          # seconds between requests
+    max_concurrent: int = DEFAULTS.concurrent             # concurrent fetches
+    cancellation_grace_seconds: int = DEFAULTS.cancellation_grace_seconds
 
     # Crawl behaviour
     respect_robots: bool = True         # obey robots.txt
@@ -135,4 +98,3 @@ class CrawlerConfig:
 
     # Pipeline config (reused for per-page fetching)
     pipeline: PipelineConfig = field(default_factory=PipelineConfig)
-

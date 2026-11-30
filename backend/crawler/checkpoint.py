@@ -14,6 +14,7 @@ Schema versions:
 import json
 import logging
 import os
+import shutil
 from dataclasses import asdict
 from datetime import datetime
 
@@ -84,10 +85,10 @@ class CrawlCheckpoint:
         try:
             with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(state, f, indent=2, ensure_ascii=False)
-            # Atomic rename (works on most systems)
+            backup_path = self.filepath + ".bak"
             if os.path.exists(self.filepath):
-                os.remove(self.filepath)
-            os.rename(tmp_path, self.filepath)
+                shutil.copy2(self.filepath, backup_path)
+            os.replace(tmp_path, self.filepath)
             logger.info(
                 f"[checkpoint] 💾 Saved {len(completed_pages)} pages to {self.filepath}"
             )
@@ -159,7 +160,13 @@ class CrawlCheckpoint:
             )
             return result
 
-        except Exception as e:
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError, TypeError, ValueError) as e:
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            corrupt_path = f"{self.filepath}.corrupt-{stamp}"
+            try:
+                os.replace(self.filepath, corrupt_path)
+            except OSError:
+                logger.exception("[checkpoint] Could not preserve corrupt checkpoint")
             logger.error(f"[checkpoint] ❌ Failed to load checkpoint: {e}")
             return None
 

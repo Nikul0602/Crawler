@@ -23,12 +23,12 @@ document.addEventListener('DOMContentLoaded', () => {
         Notification.requestPermission();
     }
 
-    // Only the notification bell icon remains a placeholder for now
+    // Notification bell icon
     const notifBtn = document.querySelector('.icon-btn:not(.theme-toggle)');
     if (notifBtn) {
         notifBtn.addEventListener('click', (e) => {
             e.preventDefault();
-            alert('Notifications panel coming soon!');
+            showToast('Notifications panel coming soon!', 'info');
         });
     }
 
@@ -56,31 +56,42 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     updateThemeToggle();
 
+    // Clear error on input
+    urlInput.addEventListener('input', () => {
+        clearFieldError(urlInput);
+    });
+
     // Submit form
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        clearFormErrors(form);
         const url = urlInput.value.trim();
-        if (!url) return;
+        if (!url) {
+            setFieldError(urlInput, 'URL is required');
+            showToast('Please enter a URL to crawl', 'error');
+            return;
+        }
 
         try {
-            const res = await fetch('/api/crawl', {
+            const data = await apiFetch('/api/crawl', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ url })
+                body: { url }
             });
-            const data = await res.json();
             
-            if (data.task_id) {
+            if (data && data.task_id) {
                 // Show modal
                 modal.classList.add('active');
                 urlInput.value = '';
+                clearFieldError(urlInput);
                 
                 // Refresh table immediately
                 fetchTasks();
             }
         } catch (error) {
             console.error('Failed to start crawl:', error);
-            alert('Failed to start crawl. Check console for details.');
+            const msg = error.message || 'Failed to start crawl';
+            setFieldError(urlInput, msg);
+            showToast(msg, 'error');
         }
     });
 
@@ -100,9 +111,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Fetch and render tasks
     async function fetchTasks() {
         try {
-            const res = await fetch('/api/tasks');
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-            const data = await res.json();
+            const data = await apiFetch('/api/tasks');
             const tasks = Array.isArray(data) ? data : [];  // newest first
             updateStats(tasks);                                // stats from ALL tasks
             tasks.forEach(checkAndNotify);                     // notify for ALL tasks
@@ -257,7 +266,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const title = task.status === 'Completed' ? 'Crawl Completed!' : 'Crawl Failed';
             const options = {
                 body: `${hostname} finished crawling. Pages: ${task.pages_crawled}`,
-                icon: 'https://cdn-icons-png.flaticon.com/512/1006/1006509.png'
+                icon: '/static/assets/logo.png'
             };
             new Notification(title, options);
         }

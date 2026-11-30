@@ -10,10 +10,11 @@ import logging
 import re
 import threading
 import time
+import warnings
 from datetime import datetime
 
-from backend.core.config import PipelineConfig
-from backend.core.cancellation import CancellationRequested, await_with_cancellation
+from backend.core.config import CrawlerConfig, PipelineConfig
+from backend.core.cancellation_utils import CancellationRequested, await_with_cancellation
 from backend.core.models import CrawlResponse, PageData, WebsiteReport
 from backend.core.pipeline import CrawlPipeline
 
@@ -72,35 +73,70 @@ class CrawlOrchestrator:
 
     def __init__(
         self,
-        max_pages: int = 200,
-        max_discovered_urls: int = 1000,
-        max_depth: int = 5,
-        max_time_minutes: int = 30,
-        request_delay: float = 1.5,
-        max_concurrent: int = 3,
-        respect_robots: bool = True,
-        checkpoint_every: int = 25,
-        checkpoint_file: str = str(CHECKPOINT_FILE),
-        cancellation_grace_seconds: int = 30,
+        config: CrawlerConfig | None = None,
         pipeline_config: PipelineConfig | None = None,
+        checkpoint_file: str | None = None,
+        **legacy_kwargs,
     ):
-        self.max_pages = max_pages
-        self.max_discovered_urls = max_discovered_urls
-        self.max_depth = max_depth
-        self.max_time_seconds = max_time_minutes * 60
-        self.request_delay = request_delay
-        self.max_concurrent = max_concurrent
-        self.respect_robots = respect_robots
-        self.checkpoint_every = checkpoint_every
-        self.cancellation_grace_seconds = cancellation_grace_seconds
+        if config is None:
+            config = CrawlerConfig()
+        if legacy_kwargs:
+            warnings.warn(
+                "Passing crawler options directly to CrawlOrchestrator is deprecated; "
+                "pass CrawlerConfig instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            config_values = {
+                name: legacy_kwargs.pop(name)
+                for name in (
+                    "max_pages", "max_discovered_urls", "max_depth",
+                    "max_time_minutes", "request_delay", "max_concurrent",
+                    "respect_robots", "checkpoint_every",
+                    "cancellation_grace_seconds", "checkpoint_file",
+                )
+                if name in legacy_kwargs
+            }
+            if legacy_kwargs:
+                unknown = ", ".join(sorted(legacy_kwargs))
+                raise TypeError(f"Unexpected CrawlOrchestrator arguments: {unknown}")
+            if config_values:
+                config = CrawlerConfig(
+                    max_pages=config_values.get("max_pages", config.max_pages),
+                    max_discovered_urls=config_values.get("max_discovered_urls", config.max_discovered_urls),
+                    max_depth=config_values.get("max_depth", config.max_depth),
+                    max_time_minutes=config_values.get("max_time_minutes", config.max_time_minutes),
+                    request_delay=config_values.get("request_delay", config.request_delay),
+                    max_concurrent=config_values.get("max_concurrent", config.max_concurrent),
+                    respect_robots=config_values.get("respect_robots", config.respect_robots),
+                    checkpoint_every=config_values.get("checkpoint_every", config.checkpoint_every),
+                    checkpoint_file=config_values.get("checkpoint_file", config.checkpoint_file),
+                    output_dir=config.output_dir,
+                    output_formats=list(config.output_formats),
+                    cancellation_grace_seconds=config_values.get(
+                        "cancellation_grace_seconds", config.cancellation_grace_seconds
+                    ),
+                    pipeline=config.pipeline,
+                )
+
+        self.config = config
+        self.max_pages = config.max_pages
+        self.max_discovered_urls = config.max_discovered_urls
+        self.max_depth = config.max_depth
+        self.max_time_seconds = config.max_time_minutes * 60
+        self.request_delay = config.request_delay
+        self.max_concurrent = config.max_concurrent
+        self.respect_robots = config.respect_robots
+        self.checkpoint_every = config.checkpoint_every
+        self.cancellation_grace_seconds = config.cancellation_grace_seconds
 
         # Sub-components
-        self._pipeline = CrawlPipeline(pipeline_config or PipelineConfig())
+        self._pipeline = CrawlPipeline(pipeline_config or config.pipeline or PipelineConfig())
         self._queue = URLQueue(
-            max_discovered_urls=max_discovered_urls,
-            max_depth=max_depth,
+            max_discovered_urls=config.max_discovered_urls,
+            max_depth=config.max_depth,
         )
-        self._checkpoint = CrawlCheckpoint(checkpoint_file)
+        self._checkpoint = CrawlCheckpoint(checkpoint_file or config.checkpoint_file)
         self._extractor = ContentExtractor()
 
         # Concurrency controls
@@ -145,6 +181,8 @@ class CrawlOrchestrator:
             return cancellation_event is not None and cancellation_event.is_set()
 
         # Normalize and extract domain
+        from backend.core.net.safe_url import validate_public_url
+        url = validate_public_url(url)
         self._base_url = normalize_url(url)
         self._base_domain = extract_base_domain(self._base_url)
 
@@ -533,45 +571,21 @@ class CrawlOrchestrator:
             raw_text = response.content or ""
             markdown_text = response.markdown or ""
 
-            # Content extraction
-            page = self._extractor.extract(
-                html=html,
-                url=url,
-                depth=depth,
-                fetch_stage=response.stage_name,
-                markdown_text=markdown_text,
+            # Parsing and extraction are synchronous/CPU-heavy. Keep them off
+            # the server event loop now that crawls run as native coroutines.
+            page, detected_platform = await asyncio.to_thread(
+                self._extract_page_data,
+                html,
+                raw_text,
+                url,
+                depth,
+                response.stage_name,
+                markdown_text,
             )
-
-            # If content extractor got no raw_text but pipeline has text, use that
-            if not page.raw_text and raw_text:
-                page.raw_text = raw_text
-                page.word_count = len(raw_text.split())
-
-            # Contact info
-            contact = extract_contact_info(html, raw_text)
-            page.emails = contact["emails"]
-            page.phones = contact["phones"]
-            page.addresses = contact["addresses"]
-            page.social_links = contact["social_links"]
-
-            # Meta / SEO (B4 fix: assign og_description)
-            meta = extract_meta(html)
-            page.page_title = page.page_title or meta["page_title"]
-            page.meta_description = meta["meta_description"]
-            page.meta_keywords = meta["meta_keywords"]
-            page.og_title = meta["og_title"]
-            page.og_image = meta["og_image"]
-            page.og_description = meta.get("og_description", "")
-            page.canonical_url = meta["canonical_url"]
-            page.language = meta["language"]
-            page.structured_data = meta["structured_data"]
 
             # Platform detection needs the original HTML, not stripped raw_text.
             if self._detected_platform == "unknown":
-                self._detected_platform = self._detect_platform_from_html(
-                    html,
-                    page.structured_data,
-                )
+                self._detected_platform = detected_platform
 
             return page
 
@@ -583,6 +597,46 @@ class CrawlOrchestrator:
                 "depth": depth,
             })
             return None
+
+    def _extract_page_data(
+        self,
+        html: str,
+        raw_text: str,
+        url: str,
+        depth: int,
+        fetch_stage: str,
+        markdown_text: str,
+    ) -> tuple[PageData, str]:
+        """Run synchronous page parsing outside the asyncio event loop."""
+        page = self._extractor.extract(
+            html=html,
+            url=url,
+            depth=depth,
+            fetch_stage=fetch_stage,
+            markdown_text=markdown_text,
+        )
+        if not page.raw_text and raw_text:
+            page.raw_text = raw_text
+            page.word_count = len(raw_text.split())
+
+        contact = extract_contact_info(html, raw_text)
+        page.emails = contact["emails"]
+        page.phones = contact["phones"]
+        page.addresses = contact["addresses"]
+        page.social_links = contact["social_links"]
+
+        meta = extract_meta(html)
+        page.page_title = page.page_title or meta["page_title"]
+        page.meta_description = meta["meta_description"]
+        page.meta_keywords = meta["meta_keywords"]
+        page.og_title = meta["og_title"]
+        page.og_image = meta["og_image"]
+        page.og_description = meta.get("og_description", "")
+        page.canonical_url = meta["canonical_url"]
+        page.language = meta["language"]
+        page.structured_data = meta["structured_data"]
+
+        return page, self._detect_platform_from_html(html, page.structured_data)
 
     # ── Platform detection ─────────────────────────────────────────────
 

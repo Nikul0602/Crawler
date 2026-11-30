@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/static/styles/styles.css">
+  <script src="/static/scripts/utils.js" defer></script>
+  <script src="/static/scripts/login.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>CrawlMaster login</h1>
+    <form id="login-form">
+      <label for="token">Access token</label>
+      <input id="token" name="token" type="password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>
+      <p id="login-error" role="alert" hidden></p>
+    </form>
+  </main>
+</body>
+</html>

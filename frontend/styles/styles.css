@@ -396,7 +396,7 @@ body {
 .input-icon {
     position: absolute;
     left: 12px;
-    top: 50%;
+    top: 21px;
     transform: translateY(-50%);
     color: var(--text-muted);
 }
@@ -745,33 +745,86 @@ body {
 }
 
 /* Toast notifications */
-.toast {
+.toast-container {
     position: fixed;
     bottom: 24px;
     right: 24px;
-    padding: 12px 20px;
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 10px;
+    z-index: 99999;
+    pointer-events: none;
+    max-width: 440px;
+}
+
+.toast {
+    position: relative;
+    pointer-events: auto;
+    padding: 12px 18px;
     border-radius: var(--radius-md);
     font-size: 14px;
     font-weight: 500;
     color: #FFFFFF;
     opacity: 0;
-    transform: translateY(12px);
-    transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    transform: translateY(12px) scale(0.98);
+    transition: opacity 0.25s ease, transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
     z-index: 99999;
     box-shadow: var(--shadow-lg);
     display: flex;
     align-items: center;
-    gap: 8px;
+    justify-content: space-between;
+    gap: 12px;
+    word-break: break-word;
+    line-height: 1.4;
 }
 
 .toast.visible {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
+}
+
+.toast-message {
+    flex: 1;
+}
+
+.toast-close {
+    background: transparent;
+    border: none;
+    color: #FFFFFF;
+    opacity: 0.8;
+    cursor: pointer;
+    font-size: 18px;
+    line-height: 1;
+    padding: 0 4px;
+    border-radius: 4px;
+    transition: opacity 0.15s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.toast-close:hover {
+    opacity: 1;
 }
 
 .toast-success { background: var(--accent-green); }
 .toast-error { background: var(--accent-red); }
 .toast-info { background: var(--accent-blue); }
+.toast-warning { background: var(--accent-orange); }
+
+/* Field-level validation errors */
+.input-error {
+    border-color: var(--accent-red) !important;
+    box-shadow: 0 0 0 1px var(--accent-red) !important;
+}
+
+.field-error-msg {
+    color: var(--accent-red);
+    font-size: 12px;
+    font-weight: 500;
+    margin-top: 6px;
+    line-height: 1.3;
+}
 
 /* ── Schedule run-state badges ─────────────────────────────────────────── */
 .sched-status-cell {

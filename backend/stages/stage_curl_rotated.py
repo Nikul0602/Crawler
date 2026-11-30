@@ -7,7 +7,8 @@ import logging
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
-from backend.core.cancellation import (
+from backend.core.net.safe_url import validate_public_url
+from backend.core.cancellation_utils import (
     CancellationRequested,
     await_with_cancellation,
     raise_if_cancelled,
@@ -42,6 +43,7 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
     cancellation_event = getattr(config, "cancellation_event", None)
 
     try:
+        url = validate_public_url(url)
         from curl_cffi.requests import AsyncSession
 
         for i in range(config.curl_rotated_max_retries):
@@ -67,6 +69,8 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
                     raise_if_cancelled(cancellation_event)
 
                     html = response.text or ""
+                    if len(response.content) > config.max_response_bytes:
+                        raise ValueError("Response exceeded the configured 5 MB limit")
                     attempt.status_code = response.status_code
                     attempt.content_length = len(html)
                     attempt.duration_seconds = time.perf_counter() - start

@@ -16,6 +16,7 @@ clean-up that must only run once.
 """
 
 import threading
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +32,9 @@ class TaskManager:
     def __init__(self, storage_file: str | Path = TASKS_FILE, lock=None):
         self._lock = lock or threading.RLock()
         self.storage_file = Path(storage_file)
+        self.progress_write_interval = 2.0
+        self._last_progress_write = 0.0
+        self._live_progress: Dict[str, Dict[str, Any]] = {}
         with self._lock:
             self.tasks: Dict[str, Any] = self._load_tasks()
 
@@ -96,6 +100,8 @@ class TaskManager:
                 "completed_at": None,
                 "duration": None,
                 "error": None,
+                "error_code": None,
+                "error_detail": None,
                 # Extra fields for re-run and report linking
                 "request_config": dict(request_config or {}),
                 "report_domain": None,
@@ -113,9 +119,21 @@ class TaskManager:
     def update_task(self, task_id: str, **kwargs):
         with self._lock:
             if task_id in self.tasks:
+                progress_only = kwargs and set(kwargs) <= {"progress", "pages_crawled"}
                 for key, value in kwargs.items():
                     self.tasks[task_id][key] = value
+                if progress_only:
+                    self._live_progress[task_id] = {
+                        key: self.tasks[task_id].get(key)
+                        for key in ("progress", "pages_crawled")
+                    }
+                    now = time.monotonic()
+                    if now - self._last_progress_write < self.progress_write_interval:
+                        return
+                    self._last_progress_write = now
                 self._save_tasks()
+                if not progress_only:
+                    self._live_progress.pop(task_id, None)
 
     def update_task_status(self, task_id: str, status: str):
         self.update_task(task_id, status=status)
@@ -124,7 +142,11 @@ class TaskManager:
         """Return a shallow copy of a task (callers must not mutate storage)."""
         with self._lock:
             task = self.tasks.get(task_id)
-            return dict(task) if task is not None else None
+            if task is None:
+                return None
+            result = dict(task)
+            result.update(self._live_progress.get(task_id, {}))
+            return result
 
     def get_task_by_id(self, task_id: str) -> Optional[Dict[str, Any]]:
         return self.get_task(task_id)
@@ -136,7 +158,11 @@ class TaskManager:
         schedule_enabled, ...) are never persisted into tasks.json.
         """
         with self._lock:
-            tasks_list = [dict(t) for t in self.tasks.values()]
+            tasks_list = []
+            for task_id, task in self.tasks.items():
+                result = dict(task)
+                result.update(self._live_progress.get(task_id, {}))
+                tasks_list.append(result)
         tasks_list.sort(key=lambda x: x.get("started_at") or "", reverse=True)
         return tasks_list
 
@@ -168,15 +194,41 @@ class TaskManager:
             return dict(cfg) if cfg else None
 
     def get_active_domains(self) -> set:
-        """Return the set of domains currently being crawled (Running tasks)."""
+        """Return domains with queued or active crawls."""
         with self._lock:
             domains = set()
             for task in self.tasks.values():
-                if task.get("status") == "Running":
+                if task.get("status") in ACTIVE_STATUSES:
                     domain = task.get("report_domain") or task.get("target_domain")
                     if domain:
                         domains.add(domain)
             return domains
+
+    def cleanup(self, retention_days: int = 30, retention_max: int = 500) -> int:
+        """Delete old terminal tasks and enforce the terminal-task maximum."""
+        cutoff = datetime.now().timestamp() - retention_days * 86400
+        with self._lock:
+            terminal = [
+                (task_id, task) for task_id, task in self.tasks.items()
+                if task.get("status") not in ACTIVE_STATUSES
+            ]
+            remove: set[str] = set()
+            for task_id, task in terminal:
+                timestamp = task.get("completed_at") or task.get("started_at")
+                try:
+                    if datetime.fromisoformat(timestamp).timestamp() < cutoff:
+                        remove.add(task_id)
+                except (TypeError, ValueError):
+                    continue
+            remaining = [(task_id, task) for task_id, task in terminal if task_id not in remove]
+            remaining.sort(key=lambda item: item[1].get("completed_at") or "", reverse=True)
+            remove.update(task_id for task_id, _ in remaining[retention_max:])
+            for task_id in remove:
+                self.tasks.pop(task_id, None)
+                self._live_progress.pop(task_id, None)
+            if remove:
+                self._save_tasks()
+            return len(remove)
 
     def get_active_tasks_for_schedule(self, schedule_id: str) -> list[Dict[str, Any]]:
         with self._lock:

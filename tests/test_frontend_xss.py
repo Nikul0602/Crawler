@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 pytest.importorskip("playwright")
+pytestmark = pytest.mark.e2e
 
 XSS_NAME = '<img src=x onerror="window.__xss=1">Active <b>sched</b>'
 XSS_URL = 'https://evil.example/<script>window.__xss=1</script>'
@@ -225,3 +226,82 @@ def test_schedule_form_submits_ist_wall_clock(page, live_server):
     sent = resp.request.post_data_json
     assert sent["run_at_local"] == local
     assert sent["timezone"] == "Asia/Kolkata"
+
+
+def test_invalid_url_shows_field_error_and_red_toast(page, live_server):
+    dialogs = []
+    page.on("dialog", lambda d: dialogs.append(d.message))
+
+    _goto(page, live_server["base"] + "/")
+    page.wait_for_selector("#url-input")
+
+    # Enter an invalid URL that fails server-side URL validation
+    page.fill("#url-input", "http://foo")
+    # In live_server, monkeypatched offline_validate requires scheme in http/https and a valid hostname;
+    # let's test with a value that triggers ValueError in offline_validate:
+    page.evaluate("""() => {
+        const input = document.getElementById('url-input');
+        input.value = 'http://';  // triggers 'Only http and https URLs are allowed'
+    }""")
+
+    with page.expect_response(lambda r: r.url.endswith("/api/crawl") and r.request.method == "POST") as resp_info:
+        page.click("#crawl-form button[type='submit']")
+
+    resp = resp_info.value
+    assert resp.status == 422
+    assert "Only http and https URLs are allowed" in resp.text()
+
+    # Assert field error is shown
+    page.wait_for_selector(".field-error-msg")
+    error_msg = page.locator(".field-error-msg").text_content()
+    assert "Only http and https URLs are allowed" in error_msg
+    assert page.locator("#url-input").get_attribute("aria-invalid") == "true"
+
+    # Assert red toast is shown with server message
+    page.wait_for_selector(".toast.toast-error")
+    toast = page.locator(".toast.toast-error")
+    assert "Only http and https URLs are allowed" in toast.text_content()
+    assert toast.get_attribute("role") == "alert"
+
+    # Assert no alert() dialog was shown
+    assert len(dialogs) == 0
+
+
+def test_toast_dismiss_and_api_error_helpers(page, live_server):
+    _goto(page, live_server["base"] + "/")
+
+    result = page.evaluate("""() => {
+        const t1 = showToast('Success msg', 'success', 0);
+        const t2 = toast('error', 'Error msg');
+        const container = document.getElementById('toast-container');
+        return {
+            containerAriaLive: container ? container.getAttribute('aria-live') : null,
+            t1HasClass: t1 ? t1.classList.contains('toast-success') : false,
+            t2Role: t2 ? t2.getAttribute('role') : null,
+        };
+    }""")
+    assert result["containerAriaLive"] == "polite"
+    assert result["t1HasClass"] is True
+    assert result["t2Role"] == "alert"
+
+    # Close the toast
+    page.click(".toast-success .toast-close")
+    page.wait_for_timeout(350)
+    assert page.locator(".toast.toast-success").count() == 0
+
+
+def test_api_fetch_redirects_on_401(page, live_server):
+    _goto(page, live_server["base"] + "/")
+    # Mock a 401 response for /api/tasks
+    page.route("**/api/mock-401", lambda route: route.fulfill(
+        status=401,
+        content_type="application/json",
+        body='{"detail":"Authentication required"}'
+    ))
+
+    # Calling apiFetch with a 401 response redirects to /login
+    page.evaluate("""() => {
+        apiFetch('/api/mock-401');
+    }""")
+    page.wait_for_url(lambda url: "/login" in url)
+    assert "/login" in page.url

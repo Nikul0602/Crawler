@@ -5,7 +5,8 @@ import logging
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
-from backend.core.cancellation import (
+from backend.core.net.safe_url import validate_public_url
+from backend.core.cancellation_utils import (
     CancellationRequested,
     await_with_cancellation,
     raise_if_cancelled,
@@ -37,6 +38,7 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
 
     try:
         raise_if_cancelled(cancellation_event)
+        url = validate_public_url(url)
         import httpx
 
         # Construct the Jina reader URL
@@ -61,6 +63,9 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
                 client.get(jina_url, headers=headers), cancellation_event
             )
             raise_if_cancelled(cancellation_event)
+
+            if len(response.content) > config.max_response_bytes:
+                raise ValueError("Jina response exceeded the configured 5 MB limit")
 
             if response.status_code == 200 and len(response.text) >= config.min_content_length:
                 elapsed = time.perf_counter() - start

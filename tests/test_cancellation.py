@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from backend.core.cancellation import CancellationRequested, await_with_cancellation
+from backend.core.cancellation_utils import CancellationRequested, await_with_cancellation
 from backend.core.config import PipelineConfig
 from backend.core.models import CrawlAttempt, CrawlResponse, StageResult
 from backend.core.pipeline import CrawlPipeline

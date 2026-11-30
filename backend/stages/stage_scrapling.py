@@ -6,7 +6,8 @@ import logging
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
-from backend.core.cancellation import (
+from backend.core.net.safe_url import validate_public_url
+from backend.core.cancellation_utils import (
     CancellationRequested,
     await_with_cancellation,
     raise_if_cancelled,
@@ -39,6 +40,7 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
 
     try:
         raise_if_cancelled(cancellation_event)
+        url = validate_public_url(url)
         from scrapling import StealthyFetcher
 
         fetcher = StealthyFetcher(
@@ -69,6 +71,9 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
                 page_text = response.text
 
             content = page_text or page_html or ""
+
+            if len(content.encode("utf-8")) > config.max_response_bytes:
+                raise ValueError("Response exceeded the configured 5 MB limit")
 
             if len(content) >= config.min_content_length:
                 elapsed = time.perf_counter() - start

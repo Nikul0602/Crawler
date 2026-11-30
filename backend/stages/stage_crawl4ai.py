@@ -7,7 +7,8 @@ from typing import Optional
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
-from backend.core.cancellation import (
+from backend.core.net.safe_url import validate_public_url
+from backend.core.cancellation_utils import (
     CancellationRequested,
     await_with_cancellation,
     raise_if_cancelled,
@@ -39,6 +40,7 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
 
     try:
         raise_if_cancelled(cancellation_event)
+        url = validate_public_url(url)
         # Import here to avoid import errors if not installed
         from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig
 
@@ -60,6 +62,9 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
                 crawler.arun(url=url, config=run_cfg), cancellation_event
             )
             raise_if_cancelled(cancellation_event)
+
+            if result.success and result.markdown and len(result.markdown.raw_markdown.encode("utf-8")) > config.max_response_bytes:
+                raise ValueError("Response exceeded the configured 5 MB limit")
 
             if result.success and result.markdown and len(result.markdown.raw_markdown) >= config.min_content_length:
                 elapsed = time.perf_counter() - start

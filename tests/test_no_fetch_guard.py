@@ -11,6 +11,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from backend.core.config import CrawlerConfig
+from backend.crawler.orchestrator import CrawlOrchestrator
 from backend.discovery.url_utils import is_no_fetch_url
 
 
@@ -69,7 +71,8 @@ class TestOrchestratorNoFetchGuard:
     @pytest.mark.asyncio
     async def test_no_fetch_url_not_sent_to_process_page(self):
         from backend.crawler.orchestrator import CrawlOrchestrator
-        orch = CrawlOrchestrator(max_pages=5, max_time_minutes=1)
+        from backend.core.config import CrawlerConfig
+        orch = CrawlOrchestrator(config=CrawlerConfig(max_pages=5, max_time_minutes=1))
         orch._base_url = "https://arcbizz.com"
         orch._base_domain = "arcbizz.com"
 
@@ -106,7 +109,8 @@ class TestOrchestratorNoFetchGuard:
     @pytest.mark.asyncio
     async def test_completed_page_count_not_incremented_for_asset(self):
         from backend.crawler.orchestrator import CrawlOrchestrator
-        orch = CrawlOrchestrator(max_pages=5, max_time_minutes=1)
+        from backend.core.config import CrawlerConfig
+        orch = CrawlOrchestrator(config=CrawlerConfig(max_pages=5, max_time_minutes=1))
         orch._base_url = "https://example.com"
         orch._base_domain = "example.com"
 
@@ -137,7 +141,8 @@ class TestOrchestratorNoFetchGuard:
     @pytest.mark.asyncio
     async def test_mark_done_balances_queue_accounting(self):
         from backend.crawler.orchestrator import CrawlOrchestrator
-        orch = CrawlOrchestrator(max_pages=5, max_time_minutes=1)
+        from backend.core.config import CrawlerConfig
+        orch = CrawlOrchestrator(config=CrawlerConfig(max_pages=5, max_time_minutes=1))
         orch._base_url = "https://example.com"
         orch._base_domain = "example.com"
 

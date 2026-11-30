@@ -5,11 +5,12 @@ import logging
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
-from backend.core.cancellation import (
+from backend.core.cancellation_utils import (
     CancellationRequested,
     await_with_cancellation,
     raise_if_cancelled,
 )
+from backend.core.net.safe_url import redirect_url, validate_public_url
 
 logger = logging.getLogger(__name__)
 
@@ -50,13 +51,27 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
 
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(config.timeout),
-            follow_redirects=True,
+            follow_redirects=False,
             http2=True,
         ) as client:
-            response = await await_with_cancellation(
-                client.get(url, headers=headers), cancellation_event
-            )
+            current_url = validate_public_url(url)
+            response = None
+            for _ in range(6):
+                response = await await_with_cancellation(
+                    client.get(current_url, headers=headers), cancellation_event
+                )
+                if response.status_code not in {301, 302, 303, 307, 308}:
+                    break
+                location = response.headers.get("location")
+                if not location:
+                    break
+                current_url = redirect_url(current_url, location)
+            if response is None:
+                raise ValueError("No HTTP response received")
             raise_if_cancelled(cancellation_event)
+
+            if len(response.content) > config.max_response_bytes:
+                raise ValueError("Response exceeded the configured 5 MB limit")
 
             html = response.text or ""
             attempt.status_code = response.status_code
@@ -80,7 +95,7 @@ async def fetch(url: str, config: PipelineConfig) -> CrawlResponse:
                     status_code=response.status_code,
                     stage_name=STAGE_NAME,
                     attempts=[attempt],
-                    url=url,
+                    url=current_url,
                 )
 
             attempt.error_message = f"Status {response.status_code}, length {len(html)}"

@@ -9,7 +9,7 @@ from typing import Optional
 
 from backend.core.models import CrawlResponse, CrawlAttempt, StageResult
 from backend.core.config import PipelineConfig
-from backend.core.cancellation import CancellationRequested
+from backend.core.cancellation_utils import CancellationRequested
 from backend.stages import (
     stage_crawl4ai,
     stage_scrapling,
@@ -131,35 +131,3 @@ class CrawlPipeline:
             url=url,
             attempts=all_attempts,
         )
-
-    def print_report(self, response: CrawlResponse) -> None:
-        """Print a human-readable report of the pipeline execution."""
-        print(f"\n{'='*60}")
-        print(f"📊 PIPELINE REPORT for: {response.url}")
-        print(f"{'='*60}")
-        print(f"Result: {'✅ SUCCESS' if response.success else '❌ FAILED'}")
-        if response.success:
-            print(f"Winning stage: {response.stage_name}")
-            print(f"Content length: {len(response.content)} chars")
-        print(f"\nAttempt Details:")
-        print(f"{'-'*60}")
-
-        for attempt in response.attempts:
-            icon = {
-                StageResult.SUCCESS: "✅",
-                StageResult.FAILED: "❌",
-                StageResult.DISABLED: "⏭️",
-                StageResult.SKIPPED: "⏩",
-            }.get(attempt.result, "❓")
-
-            print(
-                f"  {icon} {attempt.stage_name:<25} "
-                f"| {attempt.result.value:<8} "
-                f"| {attempt.duration_seconds:.1f}s "
-                f"| {attempt.content_length} chars"
-            )
-            if attempt.error_message:
-                print(f"     └─ {attempt.error_message}")
-
-        print(f"{'='*60}\n")
-

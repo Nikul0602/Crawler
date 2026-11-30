@@ -23,6 +23,7 @@ import re
 from urllib.parse import urljoin
 
 from backend.discovery.url_utils import normalize_url, is_same_domain, extract_base_domain, should_exclude
+from backend.core.net.safe_url import validate_public_url
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +61,11 @@ async def discover_nav_links(
         List of discovered internal URLs (normalized, deduplicated).
     """
     base_domain = extract_base_domain(url)
+    try:
+        url = validate_public_url(url)
+    except ValueError as exc:
+        logger.warning("[nav_discovery] blocked URL: %s", exc)
+        return []
     discovered: set[str] = set()
 
     try:
@@ -76,6 +82,15 @@ async def discover_nav_links(
                 ),
             )
             page = await context.new_page()
+
+            async def allow_public_request(route):
+                try:
+                    validate_public_url(route.request.url)
+                    await route.continue_()
+                except ValueError:
+                    await route.abort()
+
+            await page.route("**/*", allow_public_request)
 
             try:
                 # Load homepage

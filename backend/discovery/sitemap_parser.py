@@ -16,6 +16,7 @@ from urllib.parse import urlparse, urljoin
 
 import httpx
 from lxml import etree
+from backend.core.net.safe_url import validate_public_url
 
 logger = logging.getLogger(__name__)
 
@@ -69,11 +70,15 @@ class SitemapParser:
 
         # 1. Standard paths
         for path in SITEMAP_PATHS:
-            candidates.append(f"{self._origin}{path}")
+            candidates.append(validate_public_url(f"{self._origin}{path}"))
 
         # 2. Extra URLs from robots.txt
         if extra_sitemap_urls:
-            candidates.extend(extra_sitemap_urls)
+            for url in extra_sitemap_urls:
+                try:
+                    candidates.append(validate_public_url(url))
+                except ValueError:
+                    logger.warning("[sitemap] dropped non-public sitemap URL: %s", url)
 
         # Try each candidate
         async with httpx.AsyncClient(
@@ -127,14 +132,20 @@ class SitemapParser:
                 for sitemap_el in root.findall("sm:sitemap/sm:loc", _NS):
                     child_url = (sitemap_el.text or "").strip()
                     if child_url:
-                        await self._fetch_and_parse(client, child_url)
+                        try:
+                            await self._fetch_and_parse(client, validate_public_url(child_url))
+                        except ValueError:
+                            logger.warning("[sitemap] blocked non-public child URL: %s", child_url)
 
             elif tag == "urlset":
                 # Regular sitemap → extract page URLs
                 for url_el in root.findall("sm:url/sm:loc", _NS):
                     page_url = (url_el.text or "").strip()
                     if page_url:
-                        self._discovered_urls.add(page_url)
+                        try:
+                            self._discovered_urls.add(validate_public_url(page_url))
+                        except ValueError:
+                            logger.warning("[sitemap] dropped non-public URL: %s", page_url)
 
             logger.debug(
                 f"[sitemap] ✅ Parsed {url} — "
