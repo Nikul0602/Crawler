@@ -1,15 +1,17 @@
 """Crawl execution and report publication for API-triggered crawls."""
 
 import asyncio
+import hashlib
 import logging
-import os
 import shutil
 import threading
+import traceback
 from datetime import datetime
 
 from backend.api.schemas import CrawlRequest
 from backend.core.config import CrawlerConfig, PipelineConfig
 from backend.core.defaults import DEFAULTS
+from backend.core.models import ErrorCode
 from backend.crawler.orchestrator import CrawlOrchestrator
 from backend.exporters.json_export import export_json
 from backend.exporters.markdown_report import generate_markdown_report
@@ -25,9 +27,29 @@ def _report_lock(domain: str) -> threading.Lock:
         return _report_locks.setdefault(domain, threading.Lock())
 
 
-def background_crawl_task(task_id: str, req: CrawlRequest) -> None:
-    """Compatibility sync wrapper for a crawl running in a worker thread."""
-    asyncio.run(_async_crawl_task(task_id, req))
+def _error_code(exc: BaseException) -> ErrorCode:
+    """Map internal exceptions to the stable API error categories."""
+    message = str(exc).lower()
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)) or "timeout" in message:
+        return ErrorCode.TIMEOUT
+    if any(marker in message for marker in (
+        "private or reserved",
+        "private, loopback",
+        "metadata host",
+        "ssrf",
+    )):
+        return ErrorCode.SSRF_BLOCKED
+    if "all stages" in message or "stages exhausted" in message:
+        return ErrorCode.ALL_STAGES_FAILED
+    return ErrorCode.INTERNAL
+
+
+def _error_detail(exc: BaseException) -> str:
+    """Return safe diagnostics without exposing a full traceback to clients."""
+    trace = traceback.format_exc()
+    digest = hashlib.sha256(trace.encode("utf-8", errors="replace")).hexdigest()[:16]
+    last_line = next((line.strip() for line in reversed(trace.splitlines()) if line.strip()), type(exc).__name__)
+    return f"{last_line[:240]} (traceback_id={digest})"
 
 
 def _finalize_task(task_id: str, status: str, **fields) -> None:
@@ -62,7 +84,10 @@ async def _run_crawl_worker(task_id: str, req: CrawlRequest):
         server.worker_registry.add(task_id, worker)
     try:
         async with server.crawl_semaphore:
-            await asyncio.to_thread(background_crawl_task, task_id, req)
+            # CrawlOrchestrator is async-native.  Keep the crawl on the
+            # server's event loop instead of creating one worker thread and a
+            # second event loop per crawl.
+            await _async_crawl_task(task_id, req)
     finally:
         event = server.cancellation_registry.get(task_id)
         task = server.task_manager.get_task(task_id) or {}
@@ -73,6 +98,8 @@ async def _run_crawl_worker(task_id: str, req: CrawlRequest):
                 cancelled_at=datetime.now().isoformat(),
                 completed_at=datetime.now().isoformat(),
                 error=None,
+                error_code=None,
+                error_detail=None,
             )
         server.cancellation_registry.remove(task_id)
         server.worker_registry.remove(task_id)
@@ -174,9 +201,12 @@ async def _async_crawl_task(task_id: str, req: CrawlRequest):
     except Exception as exc:
         if cancel_event is not None and cancel_event.is_set():
             return
+        logger.exception("Crawl task %s failed", task_id)
         _finalize_task(
             task_id,
             status="Failed",
             error=str(exc),
+            error_code=_error_code(exc).value,
+            error_detail=_error_detail(exc),
             completed_at=datetime.now().isoformat(),
         )

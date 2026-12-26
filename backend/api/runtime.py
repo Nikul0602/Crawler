@@ -26,7 +26,7 @@ from backend.services.schedule_manager import schedule_manager
 from backend.services.task_manager import task_manager
 from backend.services.report_manager import report_manager
 from backend.services.worker_registry import cancellation_registry, worker_registry
-from backend.services.crawl_runner import _async_crawl_task, _finalize_task, _run_crawl_worker, background_crawl_task
+from backend.services.crawl_runner import _async_crawl_task, _finalize_task, _run_crawl_worker
 from backend.services.scheduler import Scheduler
 from backend.services.url_validator import validate_crawl_url
 

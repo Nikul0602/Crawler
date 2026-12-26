@@ -340,4 +340,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contributor setup and PR guidelines.
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Nikul Prajapati.
+Copyright (c) 2026 Nikul Prajapati. All rights reserved.
+
+No license is granted for copying, distributing, modifying, selling, or otherwise using this project. A README notice does not replace a formal license or transfer copyright ownership.

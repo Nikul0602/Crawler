@@ -52,10 +52,13 @@ except ValueError:
     _LOGIN_RATE_LIMIT = 10
 _login_rate_limiter = WriteRateLimiter(_LOGIN_RATE_LIMIT)
 
+PUBLIC_HEALTH_PATHS = {"/health", "/healthz", "/api/health", "/api/healthz"}
 
 class SecurityMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
+        if path in PUBLIC_HEALTH_PATHS:
+            return await call_next(request)
         token_configured = bool(configured_token())
         is_login = path in {"/api/auth/login", "/login"}
         client_id = request.client.host if request.client else "unknown"
