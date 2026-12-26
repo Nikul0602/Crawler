@@ -4,7 +4,15 @@ import asyncio
 import os
 import threading
 
-from backend.api.auth import SESSION_COOKIE, configured_token, is_authenticated, same_origin_request
+from backend.api.auth import (
+    SESSION_COOKIE,
+    configured_token,
+    cookie_should_be_secure,
+    create_session,
+    is_authenticated,
+    same_origin_request,
+    session_ttl_seconds,
+)
 from backend.api.schedule_utils import build_crawl_request as _build_crawl_request, task_config_from_request, validate_run_at_local
 from backend.api.schemas import CrawlRequest
 from backend.core.defaults import DEFAULTS

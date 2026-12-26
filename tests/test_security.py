@@ -1,9 +1,14 @@
 """Phase 1 security regression tests."""
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 
+from backend.api import app as app_module
+from backend.api.auth import SESSION_COOKIE
 from backend.api.server import WriteRateLimiter
 from backend.core.net import safe_url
+from backend.discovery.sitemap_parser import SitemapParser
 
 
 def test_security_headers_are_present(api):
@@ -12,10 +17,13 @@ def test_security_headers_are_present(api):
     assert response.status_code == 200
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["x-content-type-options"] == "nosniff"
-    assert "default-src 'self'" in response.headers["content-security-policy-report-only"]
+    csp = response.headers["content-security-policy-report-only"]
+    assert "default-src 'self'" in csp
+    assert "https://fonts.googleapis.com" in csp
+    assert "font-src 'self' https://fonts.gstatic.com" in csp
 
 
-def test_token_auth_accepts_bearer_and_cookie(api, monkeypatch):
+def test_token_auth_accepts_bearer_and_opaque_cookie(api, monkeypatch):
     server, *_ = api
     monkeypatch.setenv("CRAWLMASTER_TOKEN", "test-token")
     client = TestClient(server.app)
@@ -27,7 +35,36 @@ def test_token_auth_accepts_bearer_and_cookie(api, monkeypatch):
 
     login = client.post("/api/auth/login", json={"token": "test-token"})
     assert login.status_code == 200
+    cookie = login.cookies.get(SESSION_COOKIE)
+    assert cookie and cookie != "test-token"
+    assert "httponly" in login.headers["set-cookie"].lower()
+    # Session cookie must not be accepted as a Bearer credential.
+    assert TestClient(server.app).get(
+        "/api/tasks", headers={"Authorization": f"Bearer {cookie}"}
+    ).status_code == 401
+    # Raw token must not be accepted as a session cookie.
+    raw_cookie_client = TestClient(server.app)
+    raw_cookie_client.cookies.set(SESSION_COOKIE, "test-token")
+    assert raw_cookie_client.get("/api/tasks").status_code == 401
+    # Valid session cookie authenticates until the token rotates.
     assert client.get("/api/tasks").status_code == 200
+    monkeypatch.setenv("CRAWLMASTER_TOKEN", "rotated-token")
+    assert client.get("/api/tasks").status_code == 401
+
+
+def test_login_cookie_sets_secure_on_https(api, monkeypatch):
+    server, *_ = api
+    monkeypatch.setenv("CRAWLMASTER_TOKEN", "test-token")
+    monkeypatch.delenv("CRAWLMASTER_COOKIE_SECURE", raising=False)
+    client = TestClient(server.app)
+
+    res = client.post(
+        "/api/auth/login",
+        json={"token": "test-token"},
+        headers={"X-Forwarded-Proto": "https"},
+    )
+    assert res.status_code == 200
+    assert "; secure" in res.headers["set-cookie"].lower()
 
 
 def test_wrong_token_is_rejected(api, monkeypatch):
@@ -39,12 +76,69 @@ def test_wrong_token_is_rejected(api, monkeypatch):
     assert response.status_code == 401
 
 
+def test_login_endpoint_is_rate_limited(api, monkeypatch):
+    server, *_ = api
+    monkeypatch.setenv("CRAWLMASTER_TOKEN", "test-token")
+    monkeypatch.setattr(
+        app_module, "_login_rate_limiter", WriteRateLimiter(limit=2, window_seconds=60)
+    )
+    client = TestClient(server.app)
+    assert client.post("/api/auth/login", json={"token": "bad-1"}).status_code == 401
+    assert client.post("/api/auth/login", json={"token": "bad-2"}).status_code == 401
+    assert client.post("/api/auth/login", json={"token": "test-token"}).status_code == 429
+
+
 def test_write_rate_limiter_caps_one_client():
     limiter = WriteRateLimiter(limit=2, window_seconds=60)
     assert limiter.allow("127.0.0.1")
     assert limiter.allow("127.0.0.1")
     assert not limiter.allow("127.0.0.1")
     assert limiter.allow("127.0.0.2")
+
+
+def test_clear_task_checkpoint_rejects_traversal(api, monkeypatch, tmp_path):
+    server, *_ = api
+    checkpoints = tmp_path / "checkpoints"
+    checkpoints.mkdir()
+    outside = tmp_path / "secret.json"
+    outside.write_text("{}", encoding="utf-8")
+    valid = checkpoints / "cli_example.com.json"
+    valid.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(server, "CHECKPOINTS_DIR", checkpoints)
+    client = TestClient(server.app)
+
+    for bad_id in ("..%5Csecret", "..", ".hidden", "a..b"):
+        res = client.delete(f"/api/system/checkpoints/{bad_id}")
+        assert res.status_code in {404, 422}, (bad_id, res.status_code)
+    assert outside.exists()
+
+    ok = client.delete("/api/system/checkpoints/cli_example.com")
+    assert ok.status_code == 200
+    assert ok.json() == {"success": True}
+    assert not valid.exists()
+
+
+@pytest.mark.asyncio
+async def test_sitemap_parser_blocks_private_redirect(monkeypatch):
+    def fake_getaddrinfo(host, port, type=None):
+        return [(2, 1, 6, "", ("93.184.216.34", 443))]
+
+    monkeypatch.setattr(safe_url.socket, "getaddrinfo", fake_getaddrinfo)
+    seen_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        if request.url.host == "example.test":
+            return httpx.Response(302, headers={"Location": "http://127.0.0.1/secret.xml"})
+        raise AssertionError(f"Unsafe redirect target was fetched: {request.url}")
+
+    parser = SitemapParser("https://example.test", timeout=5)
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), follow_redirects=False
+    ) as client:
+        await parser._fetch_and_parse(client, "https://example.test/sitemap.xml")
+
+    assert seen_urls == ["https://example.test/sitemap.xml"]
 
 
 def test_dns_resolution_rejects_private_rebinding_result(monkeypatch):

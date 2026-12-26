@@ -18,6 +18,16 @@ if str(PROJECT_ROOT) not in sys.path:
 _SESSION_DATA_DIR = PROJECT_ROOT / "tests" / ".pytest_tmp" / f"session_{uuid.uuid4().hex}"
 _SESSION_DATA_DIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("CRAWLMASTER_DATA_DIR", str(_SESSION_DATA_DIR))
+# Prevent a developer's local .env from leaking auth/secrets into pytest
+# (including module-scoped fixtures such as live_server).
+for _env_key in (
+    "CRAWLMASTER_TOKEN",
+    "CRAWLMASTER_SECRET_KEY",
+    "CRAWLMASTER_COOKIE_SECURE",
+    "CRAWLMASTER_CORS_ORIGINS",
+    "JINA_API_KEY",
+):
+    os.environ[_env_key] = ""
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -33,6 +43,33 @@ def pytest_collection_modifyitems(config, items):
     running").
     """
     items.sort(key=lambda item: "test_frontend_xss" in item.nodeid)
+
+
+@pytest.fixture(autouse=True)
+def default_clean_env(monkeypatch):
+    """Ensure tests run without ambient auth or secret settings from .env.
+
+    Using empty strings (rather than deleting) prevents load_dotenv() calls
+    inside imported modules from re-populating values from a local .env file.
+    """
+    for key in (
+        "CRAWLMASTER_TOKEN",
+        "CRAWLMASTER_SECRET_KEY",
+        "CRAWLMASTER_COOKIE_SECURE",
+        "CRAWLMASTER_CORS_ORIGINS",
+        "JINA_API_KEY",
+    ):
+        monkeypatch.setenv(key, "")
+    # Reset process-global rate limiters when the API module is loaded so fast
+    # test runs cannot exhaust the 30/min bucket across unrelated tests.
+    app_mod = sys.modules.get("backend.api.app")
+    if app_mod is not None:
+        monkeypatch.setattr(
+            app_mod, "_write_rate_limiter", app_mod.WriteRateLimiter(app_mod._WRITE_RATE_LIMIT)
+        )
+        monkeypatch.setattr(
+            app_mod, "_login_rate_limiter", app_mod.WriteRateLimiter(app_mod._LOGIN_RATE_LIMIT)
+        )
 
 
 @pytest.fixture

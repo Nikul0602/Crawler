@@ -18,17 +18,29 @@ document.addEventListener('DOMContentLoaded', () => {
     // Polling Interval
     let pollingInterval = null;
 
-    // Check Notifications Permission
-    if ("Notification" in window && Notification.permission !== "granted" && Notification.permission !== "denied") {
-        Notification.requestPermission();
-    }
-
-    // Notification bell icon
+    // Notification bell button — check or request browser notification permission
     const notifBtn = document.querySelector('.icon-btn:not(.theme-toggle)');
     if (notifBtn) {
-        notifBtn.addEventListener('click', (e) => {
+        notifBtn.addEventListener('click', async (e) => {
             e.preventDefault();
-            showToast('Notifications panel coming soon!', 'info');
+            if (!('Notification' in window)) {
+                showToast('Browser notifications are not supported in this browser.', 'info');
+                return;
+            }
+            if (Notification.permission === 'granted') {
+                showToast('Browser notifications are enabled for completed and failed crawls.', 'success');
+                return;
+            }
+            if (Notification.permission === 'denied') {
+                showToast('Browser notifications are blocked in your browser settings.', 'warning');
+                return;
+            }
+            const result = await Notification.requestPermission();
+            if (result === 'granted') {
+                showToast('Browser notifications enabled.', 'success');
+            } else {
+                showToast('Browser notifications are disabled.', 'info');
+            }
         });
     }
 

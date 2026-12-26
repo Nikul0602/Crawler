@@ -1,6 +1,6 @@
 # CrawlMaster — Implementation Plan (from Project Analysis Report)
 
-**Source:** [PROJECT_ANALYSIS_REPORT.md](file:///d:/YT/Crawler/docs/reports/PROJECT_ANALYSIS_REPORT.md)
+**Source:** [PROJECT_ANALYSIS_REPORT.md](../reports/PROJECT_ANALYSIS_REPORT.md)
 **Coverage:** all 80 findings (S1–S10, A1–A10, C1–C11, D1–D7, P1–P6, F1–F10, M1–M8, R1–R6, T1–T6, H1–H6) plus report sections 3–5, **plus the new scope item J1–J14: complete removal of the legacy IT Job crawler (Phase J)**. A traceability matrix is at the end (§13).
 
 > [!IMPORTANT]
@@ -61,7 +61,7 @@ Goal: make builds reproducible and remove clutter so later work is safe.
 ### 0.1 Dependencies (R1–R6)
 | ID | Solution idea | Files | Done when |
 |---|---|---|---|
-| R1 | Replace `dotenv>=0.9.9` with `python-dotenv`. Call `load_dotenv()` once at the top of `main.py` and `backend/paths.py` so secrets come from `.env` (used by S6). | [requirements.txt](file:///d:/YT/Crawler/requirements.txt), [main.py](file:///d:/YT/Crawler/main.py) | `pip install` works; `JINA_API_KEY` in `.env` is visible via `os.getenv` |
+| R1 | Replace `dotenv>=0.9.9` with `python-dotenv`. Call `load_dotenv()` once at the top of `main.py` and `backend/paths.py` so secrets come from `.env` (used by S6). | [requirements.txt](../../requirements.txt), [main.py](../../main.py) | `pip install` works; `JINA_API_KEY` in `.env` is visible via `os.getenv` |
 | R2 | Run `grep` for `openai`, `jinja2`, `rich` (already shown unused). Decision: **remove `openai`**; **keep `jinja2`** only if F6 uses server-side templates; **keep `rich`** only if M6 adopts it. Otherwise remove. Record the decision in the PR. | requirements | `pip check` clean; no unused packages listed |
 | R3 | Move to `pyproject.toml` with pinned lock file (`uv lock` or `pip-compile`). Keep a generated `requirements.lock`. | new `pyproject.toml` | Fresh venv installs identical versions |
 | R4 | Split into runtime and dev groups: `[project.optional-dependencies] dev = [pytest, pytest-asyncio, pytest-cov, playwright==1.62.0, pytest-playwright==0.9.0, respx, ruff, mypy]`. Keep `requirements-dev.txt` generated for people not using extras. | pyproject, requirements-dev.txt | Production install does not pull Playwright test tooling |
@@ -74,14 +74,14 @@ Goal: make builds reproducible and remove clutter so later work is safe.
 ### 0.2 Repo hygiene quick wins
 | ID | Solution idea | Done when |
 |---|---|---|
-| A9 | Delete empty [link_discoverer.py](file:///d:/YT/Crawler/backend/extraction/link_discoverer.py) (verify no import first). | `grep link_discoverer` returns nothing |
+| A9 | Delete empty `link_discoverer.py` (verify no import first). | `grep link_discoverer` returns nothing |
 | T4 | Delete `tests/logs.txt`; add `tests/*.txt`, `*.log` to `.gitignore`. | File gone, ignored |
 | H3 | Move `IMPLEMENTATION_FOLLOW_UP_AUDIT.md` to `docs/reports/`; fix README links. | Repo root has only code/config/README |
 | H6 | Add `.gitattributes` (`* text=auto eol=lf`; `*.bat text eol=crlf`). Run one normalization commit (`git add --renormalize .`) **separately** so history diffs stay readable. | No mixed line endings |
 | D6 (prep) | Add `crawl_state.json` to `.gitignore` check (already ignored per README); stop writing it in Phase 8 (M8). | — |
 
 ### 0.3 Pytest config (T1)
-Replace [pytest.ini](file:///d:/YT/Crawler/pytest.ini) with:
+Replace [pytest.ini](../../pytest.ini) with:
 ```ini
 [pytest]
 testpaths = tests
@@ -108,16 +108,16 @@ Verified by searching `backend/`, `frontend/`, `tests/`, `main.py`, `README.md`,
 
 | # | Artifact | Location | Action |
 |---|---|---|---|
-| 1 | `ITJobExtractor` (269 lines; HTML + text job parsing, IT keyword filter, dedupe) | [job_extractor.py](file:///d:/YT/Crawler/backend/extraction/job_extractor.py) | **Delete file** |
-| 2 | `JobListing` dataclass (+ emoji `__str__`) | [models.py:49-78](file:///d:/YT/Crawler/backend/core/models.py#L49-L78) | **Delete class**; fix docstring on line 1 and the "legacy JobListing flow" comment on line 82 |
-| 3 | `it_keywords`, `it_department_keywords` ("IT Job Keywords" block) | [config.py:66-102](file:///d:/YT/Crawler/backend/core/config.py#L66-L102) | **Delete fields**; reword `.job-listing` example comment on line 28 and the "legacy PipelineConfig" comment on lines 105–107 |
-| 4 | `--mode jobs` branch in `main()` | [main.py:425-429](file:///d:/YT/Crawler/main.py#L425-L429) | **Delete branch** |
-| 5 | `run_job_crawl`, `_output_text`, `_output_json` (job printing) | [main.py:269-387](file:///d:/YT/Crawler/main.py#L269-L387) | **Delete functions** |
-| 6 | "Legacy Job Crawler Options" argument group: `--disable-browser`, `--disable-jina`, `--jina-key`, `--all-jobs`, `--jobs-output` | [main.py:120-147](file:///d:/YT/Crawler/main.py#L120-L147) | `--all-jobs`, `--jobs-output` **delete**; the other three → see J5 decision |
+| 1 | `ITJobExtractor` (269 lines; HTML + text job parsing, IT keyword filter, dedupe) | `job_extractor.py` | **Delete file** |
+| 2 | `JobListing` dataclass (+ emoji `__str__`) | [models.py:49-78](../../backend/core/models.py#L49-L78) | **Delete class**; fix docstring on line 1 and the "legacy JobListing flow" comment on line 82 |
+| 3 | `it_keywords`, `it_department_keywords` ("IT Job Keywords" block) | [config.py:66-102](../../backend/core/config.py#L66-L102) | **Delete fields**; reword `.job-listing` example comment on line 28 and the "legacy PipelineConfig" comment on lines 105–107 |
+| 4 | `--mode jobs` branch in `main()` | [main.py:425-429](../../main.py#L425-L429) | **Delete branch** |
+| 5 | `run_job_crawl`, `_output_text`, `_output_json` (job printing) | [main.py:269-387](../../main.py#L269-L387) | **Delete functions** |
+| 6 | "Legacy Job Crawler Options" argument group: `--disable-browser`, `--disable-jina`, `--jina-key`, `--all-jobs`, `--jobs-output` | [main.py:120-147](../../main.py#L120-L147) | `--all-jobs`, `--jobs-output` **delete**; the other three → see J5 decision |
 | 7 | `jobs` in `--mode` choices and help/description/docstring text | main.py lines 2, 10–11, 42, 47, 53–55 | **Edit text** |
 | 8 | Imports used only by job mode (`json`, `datetime`, `JobListing`, `ITJobExtractor`, `CrawlPipeline` inside `run_job_crawl`) | main.py | **Remove** if unused after deletion (check with `ruff F401`) |
-| 9 | `CrawlPipeline.print_report()` (only caller is `run_job_crawl`; verify with `grep print_report`) | [pipeline.py:135-164](file:///d:/YT/Crawler/backend/core/pipeline.py#L135-L164) | Delete **or** reuse for `--verbose` failure diagnostics (J6) |
-| 10 | README: intro sentence (line 7), structure text "…and jobs" (line 64), whole "Legacy IT job mode" section (lines 139–147) | [README.md](file:///d:/YT/Crawler/README.md) | **Edit/delete** |
+| 9 | `CrawlPipeline.print_report()` (only caller is `run_job_crawl`; verify with `grep print_report`) | [pipeline.py:135-164](../../backend/core/pipeline.py#L135-L164) | Delete **or** reuse for `--verbose` failure diagnostics (J6) |
+| 10 | README: intro sentence (line 7), structure text "…and jobs" (line 64), whole "Legacy IT job mode" section (lines 139–147) | [README.md](../../README.md) | **Edit/delete** |
 | 11 | Historical docs mentioning the pipeline origin | `docs/plans`, `docs/reports` | **Leave unchanged** (history); note removal in CHANGELOG |
 | 12 | Tests | `tests/` | **No existing test uses the job feature.** `test_no_fetch_guard.py` uses `"https://example.com/api/jobs"` only as a sample URL for the no-fetch guard — leave as is, but confirm it still passes |
 | 13 | Frontend (HTML/JS/CSS), REST API, `data/*.json`, `output/` | — | **Nothing to remove.** The dashboard never exposed the job mode; job mode printed to the terminal only and wrote no files, so there is **no data migration** |
@@ -199,13 +199,13 @@ Before Phase 1 and the later refactor phases begin, confirm that:
 
 ### S1 — Safe bind address
 - **Solution idea:** Add `--host` (default `127.0.0.1`) and `--port` (default `8000`) to the CLI; `run_server()` passes them to `uvicorn.run`. Print a warning banner when the host is not loopback and auth is disabled. Update the printed URL to match.
-- **Files:** [main.py](file:///d:/YT/Crawler/main.py) (lines 395–416), README.
+- **Files:** [main.py](../../main.py) (lines 395–416), README.
 - **Done when:** `python main.py --mode server` is unreachable from another machine; `--host 0.0.0.0` works only with auth enabled (otherwise it refuses to start, see S2).
 
 ### S2 — Authentication / authorization
 - **Solution idea (stage 1, simple):** a static **API token** from env `CRAWLMASTER_TOKEN`. FastAPI dependency `require_auth` on an `APIRouter` that wraps all `/api/*` routes. Accept `Authorization: Bearer …` or an `HttpOnly; SameSite=Strict` session cookie set by `POST /api/auth/login`. Constant-time compare (`hmac.compare_digest`). If the token is unset and host is loopback, auth is off (dev mode); if host is not loopback, startup fails.
 - **Stage 2 (optional later):** multi-user with hashed passwords (argon2) stored in SQLite (Phase 5) and roles (viewer/operator/admin). Destructive routes (delete report/task/schedule, settings, clear-checkpoint) require operator+.
-- **Files:** new `backend/api/auth.py`; [server.py](file:///d:/YT/Crawler/backend/api/server.py); a `login.html` page (Phase 7).
+- **Files:** new `backend/api/auth.py`; [server.py](../../backend/api/server.py); a `login.html` page (Phase 7).
 - **Done when:** unauthenticated `curl /api/tasks` → 401; page routes redirect to `/login`; tests cover 401/200 and timing-safe compare.
 
 ### S3 — Full SSRF protection (the largest item)
@@ -221,7 +221,7 @@ Before Phase 1 and the later refactor phases begin, confirm that:
 
 ### S4 — Re-validate on rerun
 - **Solution idea:** call `validate_crawl_url(original["url"])` in `rerun_task` and return 422 on failure. Reuse the same helper used by the schedule path (`build_crawl_request`) to prevent drift.
-- **Files:** [server.py:662-686](file:///d:/YT/Crawler/backend/api/server.py#L662-L686).
+- **Files:** [server.py:662-686](../../backend/api/server.py#L662-L686).
 - **Done when:** a task whose URL became private (DNS changed) cannot be re-run.
 
 ### S5 — Stronger address classification
@@ -233,12 +233,12 @@ Before Phase 1 and the later refactor phases begin, confirm that:
   return not addr.is_global or addr in CGNAT_NET   # 100.64.0.0/10
   ```
   Keep the host deny-list (`localhost`, `metadata.google.internal`, `*.internal`, `*.local`). Also reject decimal/octal/hex IP forms (`2130706433`, `0x7f.1`) by normalising with `socket.inet_aton`-style parsing before the check, and validate **all** `getaddrinfo` results (already done).
-- **Files:** [url_validator.py](file:///d:/YT/Crawler/backend/services/url_validator.py).
+- **Files:** [url_validator.py](../../backend/services/url_validator.py).
 - **Done when:** parametrized tests for `::ffff:127.0.0.1`, `100.64.0.1`, `[::1]`, `0x7f000001`, `169.254.169.254` all fail validation.
 
 ### S6 — Secrets out of plaintext JSON
 - **Solution idea:** read `JINA_API_KEY` from env/`.env` first; the settings UI shows "managed by environment" when set. If the user still enters it in the UI, store it via `keyring` (OS credential store) with a file fallback encrypted by `cryptography.Fernet` using a key from `CRAWLMASTER_SECRET_KEY`. **Migration step:** on startup, if `settings.json` contains a plaintext `jina_api_key`, move it to the new store and delete it from the file.
-- **Files:** [settings_manager.py](file:///d:/YT/Crawler/backend/services/settings_manager.py), `.env.example` (H4).
+- **Files:** [settings_manager.py](../../backend/services/settings_manager.py), `.env.example` (H4).
 - **Done when:** `data/settings.json` never contains a secret; masked-return behaviour is unchanged.
 
 ### S7 — CSRF, CORS, security headers
@@ -251,7 +251,7 @@ Before Phase 1 and the later refactor phases begin, confirm that:
 - **Done when:** starting 10 crawls runs only N at once; the 51st queued request gets 429.
 
 ### S9 — Local notification icon
-- **Solution idea:** change `icon:` in [app.js:260](file:///d:/YT/Crawler/frontend/scripts/app.js#L260) to `/static/assets/logo.png`.
+- **Solution idea:** change `icon:` in [app.js:260](../../frontend/scripts/app.js#L260) to `/static/assets/logo.png`.
 - **Done when:** no requests to third-party domains appear in the browser network tab (also required by CSP in S7).
 
 ### S10 — Jina privacy
@@ -266,7 +266,7 @@ These are small, high-value fixes to the current JSON store. They stay valid eve
 
 ### D1 — Throttle progress writes
 - **Solution idea:** keep live progress (`progress`, `pages_crawled`) in an in-memory dict `live_progress[task_id]`; `GET /api/tasks` merges it into the response. Only persist on status changes and at most once every ~2–5 s (time-based debounce inside `TaskManager.update_task` for the progress-only keys). Always flush on terminal states.
-- **Files:** [task_manager.py](file:///d:/YT/Crawler/backend/services/task_manager.py), [server.py](file:///d:/YT/Crawler/backend/api/server.py) `progress_callback`.
+- **Files:** [task_manager.py](../../backend/services/task_manager.py), [server.py](../../backend/api/server.py) `progress_callback`.
 - **Done when:** a 200-page crawl causes ≤ ~1 write per 2 s (measure with a counter test).
 
 ### D2 — Task retention
@@ -275,7 +275,7 @@ These are small, high-value fixes to the current JSON store. They stay valid eve
 
 ### D5 — Corruption handling
 - **Solution idea:** `read_json_safe` distinguishes **missing file** (return default) from **corrupt file** (log `exception`, copy to `<name>.corrupt-<timestamp>`, then return default). Managers expose a `degraded` flag so `/healthz` (P5) reports it. Before each atomic write, keep one rolling backup `<name>.bak`.
-- **Files:** [storage.py](file:///d:/YT/Crawler/backend/services/storage.py).
+- **Files:** [storage.py](../../backend/services/storage.py).
 - **Done when:** test writes garbage into `tasks.json`; the app starts, creates a `.corrupt-*` copy, and logs an error.
 
 ### D7 — Active domains include Queued
@@ -301,7 +301,7 @@ These are small, high-value fixes to the current JSON store. They stay valid eve
 - **Done when:** `main.py` and the runner each construct the orchestrator in ≤ 3 lines.
 
 ### A4 — Expose hard-coded values
-- **Solution idea:** add `max_discovered_urls`, `timeout`, `cancellation_grace_seconds` to `CrawlRequest` (optional), settings, and `get_effective_pipeline_config()` (`"timeout": 30` is currently hard-coded at [settings_manager.py:131](file:///d:/YT/Crawler/backend/services/settings_manager.py#L131)). Persist them in `request_config` so rerun reproduces the crawl.
+- **Solution idea:** add `max_discovered_urls`, `timeout`, `cancellation_grace_seconds` to `CrawlRequest` (optional), settings, and `get_effective_pipeline_config()` (`"timeout": 30` is currently hard-coded at [settings_manager.py:131](../../backend/services/settings_manager.py#L131)). Persist them in `request_config` so rerun reproduces the crawl.
 - **Done when:** changing timeout in Settings changes `PipelineConfig.timeout` of the next crawl.
 
 ### A6 — Rename duplicate `cancellation` modules
@@ -344,15 +344,15 @@ Steps: (1) move schemas, (2) move scheduler, (3) move runner + report publishing
 
 | ID | Solution idea | Files | Done when |
 |---|---|---|---|
-| **C1** | `StageMemory` per domain (in `CrawlPipeline`): stores `preferred_stage` and `failed_stages` with a TTL. On success, record the stage; next page starts there, then falls back to others in the original order. If a stage fails N consecutive times (default 3) on a domain, skip it for T minutes. Reset on cancel/crawl end. Add `--no-stage-memory` for debugging. | [pipeline.py](file:///d:/YT/Crawler/backend/core/pipeline.py) | Test: after 3 failures of stage 1, page 4 starts at stage 2 |
+| **C1** | `StageMemory` per domain (in `CrawlPipeline`): stores `preferred_stage` and `failed_stages` with a TTL. On success, record the stage; next page starts there, then falls back to others in the original order. If a stage fails N consecutive times (default 3) on a domain, skip it for T minutes. Reset on cancel/crawl end. Add `--no-stage-memory` for debugging. | [pipeline.py](../../backend/core/pipeline.py) | Test: after 3 failures of stage 1, page 4 starts at stage 2 |
 | **C2** | Pipeline reads `result.attempts[-1].status_code`: 404/410 → return failure immediately with `error_code=not_found`; 401/403 → try one more browser-grade stage, then stop. Everything else keeps full fallback. Make the list configurable. | pipeline.py, stages | A 404 page costs 1 request, not 6 |
 | **C3** | `RetryPolicy`: on 429/503 honour `Retry-After` (cap 60 s), else exponential backoff with jitter (1, 2, 4 s, max 3 tries) **before** falling to the next stage, and slow the domain limiter (C4) down. | new `core/retry.py`, stages | Test with `respx` returning 429 twice then 200 |
-| **C4** | A process-wide `DomainRateLimiter` keyed by registered domain (shared across orchestrators), configured with the max of the user delay and robots crawl-delay. Replace `_respect_rate_limit` in the orchestrator. | new `crawler/rate_limiter.py`, [orchestrator.py](file:///d:/YT/Crawler/backend/crawler/orchestrator.py) | Two tasks on one domain never exceed 1 request per delay |
+| **C4** | A process-wide `DomainRateLimiter` keyed by registered domain (shared across orchestrators), configured with the max of the user delay and robots crawl-delay. Replace `_respect_rate_limit` in the orchestrator. | new `crawler/rate_limiter.py`, [orchestrator.py](../../backend/crawler/orchestrator.py) | Two tasks on one domain never exceed 1 request per delay |
 | **C5** | Build `failed_urls[].attempts` from `response.attempts` (`stage_name`, `status_code`, `error_message`, `duration`); set `error_code` (C2/A10). Show in the report UI and CSV. | orchestrator `_process_page`, models, exporters | Failed-URL entries list per-stage reasons |
 | **C6** | (a) store `etag`/`last_modified` and a SHA-256 `content_hash` per `PageData`; (b) on re-crawl send `If-None-Match`/`If-Modified-Since` where the stage supports it, reuse prior page on 304 (needs D4 history); (c) dedupe pages with identical `content_hash` (keep the canonical URL, record aliases). | models, stages, orchestrator, exporters | Duplicate-content URLs collapse into one page with aliases |
 | **C7** | Write each `PageData` to `pages.jsonl` as it completes; keep in memory only the aggregates (counters, sets of emails/phones, social map) plus a light index `{url, title, depth, words}`. `report_manager` already uses `ijson` for streaming, so the exporters read the JSONL. Checkpoint then stores offsets instead of full pages. | orchestrator, checkpoint, exporters, report_manager | Peak memory for a 5000-page crawl stays flat (measure with `tracemalloc` in a test) |
 | **C8** | Move platform signals into data (`platforms.yaml`/dict registry) with rules: meta generator, header hints (`X-Powered-By`), path patterns, JS globals; return `{name, confidence, evidence}`. Keep the current substring rules as the baseline. | orchestrator → new `extraction/platform_detector.py` | Existing detection tests pass; new signals added via data only |
-| **C9** | Explicit robots policy: 404 → allow all; 5xx/timeouts → **fail-closed for 24 h with retry** (RFC 9309 says treat as disallow) unless setting `robots_fail_open=true`; configurable `user_agent` (default `CrawlMaster/x.y (+contact-url)`), used for robots matching and for requests where the stage allows. | [robots_parser.py](file:///d:/YT/Crawler/backend/discovery/robots_parser.py), config | Tests for 404/500/timeouts |
+| **C9** | Explicit robots policy: 404 → allow all; 5xx/timeouts → **fail-closed for 24 h with retry** (RFC 9309 says treat as disallow) unless setting `robots_fail_open=true`; configurable `user_agent` (default `CrawlMaster/x.y (+contact-url)`), used for robots matching and for requests where the stage allows. | [robots_parser.py](../../backend/discovery/robots_parser.py), config | Tests for 404/500/timeouts |
 | **C10** | Add `include_patterns`, `exclude_patterns` (regex/glob lists, validated and length-limited to avoid ReDoS), `allow_subdomains: bool`, `strip_query_params: list[str]|"all"|None` to `CrawlRequest`, config, settings and the UI Advanced panel (F4). Apply in `URLQueue.add` (single choke point). | `url_queue.py`, `url_utils.py`, schemas | Tests: exclude `/blog/*`, subdomain on/off |
 | **C11** | ~~Add a public `extract()` API to `ITJobExtractor`.~~ **SUPERSEDED by Phase J** (J2, J5): the job extractor is deleted instead of refactored, so no work is needed here. Kept in the list so the original 80 findings stay traceable. | — | Closed by Phase J (`job_extractor.py` removed, `main.py` no longer references private extractor methods) |
 
