@@ -33,7 +33,7 @@ class TaskManager:
         self._lock = lock or threading.RLock()
         self.storage_file = Path(storage_file)
         self.progress_write_interval = 2.0
-        self._last_progress_write = 0.0
+        self._last_progress_write: Optional[float] = None
         self._live_progress: Dict[str, Dict[str, Any]] = {}
         with self._lock:
             self.tasks: Dict[str, Any] = self._load_tasks()
@@ -128,7 +128,10 @@ class TaskManager:
                         for key in ("progress", "pages_crawled")
                     }
                     now = time.monotonic()
-                    if now - self._last_progress_write < self.progress_write_interval:
+                    if (
+                        self._last_progress_write is not None
+                        and now - self._last_progress_write < self.progress_write_interval
+                    ):
                         return
                     self._last_progress_write = now
                 self._save_tasks()
