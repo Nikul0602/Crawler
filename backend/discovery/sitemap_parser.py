@@ -16,7 +16,7 @@ from urllib.parse import urlparse, urljoin
 
 import httpx
 from lxml import etree
-from backend.core.net.safe_url import validate_public_url
+from backend.core.net.safe_url import redirect_url, validate_public_url
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ class SitemapParser:
         # Try each candidate
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(self._timeout),
-            follow_redirects=True,
+            follow_redirects=False,
         ) as client:
             for sitemap_url in candidates:
                 if sitemap_url in self._processed_sitemaps:
@@ -102,15 +102,33 @@ class SitemapParser:
             return
         self._processed_sitemaps.add(url)
 
+        current_url = url
         try:
-            response = await client.get(url)
+            response = await client.get(current_url)
+            for _ in range(5):
+                if response.status_code not in {301, 302, 303, 307, 308}:
+                    break
+                location = response.headers.get("location")
+                if not location:
+                    break
+                next_url = redirect_url(current_url, location)
+                if next_url in self._processed_sitemaps:
+                    return
+                self._processed_sitemaps.add(next_url)
+                current_url = next_url
+                response = await client.get(current_url)
+            else:
+                if response.status_code in {301, 302, 303, 307, 308}:
+                    logger.warning("[sitemap] too many redirects for %s", url)
+                    return
+
             if response.status_code != 200:
                 return
 
             content = response.content
 
             # Handle gzipped sitemaps
-            if url.endswith(".gz") or response.headers.get(
+            if current_url.endswith(".gz") or response.headers.get(
                 "content-type", ""
             ).startswith("application/x-gzip"):
                 try:
@@ -152,6 +170,8 @@ class SitemapParser:
                 f"{len(self._discovered_urls)} URLs so far"
             )
 
+        except ValueError as e:
+            logger.warning("[sitemap] blocked unsafe redirect from %s: %s", current_url, e)
         except httpx.TimeoutException:
             logger.debug(f"[sitemap] ⏱️  Timeout fetching {url}")
         except Exception as e:

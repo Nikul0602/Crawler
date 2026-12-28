@@ -4,7 +4,7 @@
   <img src="frontend/assets/logo.png" alt="CrawlMaster logo" width="280">
 </p>
 
-CrawlMaster is a Python website crawler with a FastAPI dashboard. It supports full-site content crawling, report browsing, recurring schedules, settings management, task monitoring, and cooperative crawl cancellation.
+CrawlMaster is a Python website crawler with a FastAPI dashboard. It supports full-site content crawling, report browsing, one-time scheduled crawls, settings management, task monitoring, and cooperative crawl cancellation.
 
 ## Current system
 
@@ -53,9 +53,16 @@ CrawlOrchestrator
 ```text
 Crawler/
 ├── .gitignore                      Ignore rules for local/generated files
+├── .github/workflows/ci.yml        CI checks (tests and gitleaks secret scan)
+├── LICENSE                         Apache License 2.0
+├── SECURITY.md                     Vulnerability reporting and secret boundaries
+├── CONTRIBUTING.md                 Contribution guide and check commands
+├── .dockerignore                   Docker build context exclusions
+├── Dockerfile                      Container image (Playwright Chromium base)
+├── docker-compose.yml              Self-hosted Docker Compose configuration
 ├── main.py                         CLI and dashboard entry point
-├── requirements.txt                Runtime and test dependencies
-├── pytest.ini                      Pytest configuration
+├── pyproject.toml                  Package metadata, pytest config, and dev dependencies
+├── requirements.txt                Runtime dependencies
 ├── backend/                        Python application package
 │   ├── api/                        FastAPI routes and worker lifecycle
 │   ├── core/                       Config, models, and fallback pipeline
@@ -100,13 +107,30 @@ from GitHub:
 ```powershell
 python -m venv venv
 .\venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+python -m pip install -e ".[dev]"
+python -m playwright install chromium
 ```
 
-For browser-based stages, install the browser runtime if required:
+For runtime-only dependencies, `pip install -r requirements.txt` is also
+available. For browser-based stages, install the browser runtime if required:
 
 ```powershell
 crawl4ai-setup
+```
+
+### Docker
+
+Requires `CRAWLMASTER_TOKEN` set in `.env` or your shell environment:
+
+```powershell
+docker compose up -d --build
+```
+
+The container binds to `127.0.0.1:8000`, runs as a non-root user, mounts
+`./data` and `./output`, and exposes a `/healthz` healthcheck. Stop it with:
+
+```powershell
+docker compose down
 ```
 
 ## Security and deployment
@@ -114,15 +138,26 @@ crawl4ai-setup
 The dashboard binds to `127.0.0.1:8000` by default. To bind to another
 interface, set `CRAWLMASTER_TOKEN` and pass an explicit `--host` and `--port`;
 non-loopback startup is refused without authentication. API requests accept
-`Authorization: Bearer <token>` or the secure login cookie. Configure allowed
-cross-origin clients with `CRAWLMASTER_CORS_ORIGINS` rather than using a
-wildcard.
+`Authorization: Bearer <token>` or an opaque `HttpOnly` session cookie (with
+`Secure` enabled automatically over HTTPS or when `CRAWLMASTER_COOKIE_SECURE=1`).
+Login attempts are rate-limited (`LOGIN_REQUESTS_PER_MINUTE`, default `10`).
+Configure allowed cross-origin clients with `CRAWLMASTER_CORS_ORIGINS` rather
+than using a wildcard.
 
 Crawl targets and redirect destinations are checked against private, loopback,
-link-local, reserved, and metadata addresses. Jina is disabled by default;
-when enabled, the target URL is sent to the Jina Reader service. Configure
-`JINA_API_KEY` and `CRAWLMASTER_SECRET_KEY` through the environment, not in
-`data/settings.json`.
+link-local, reserved, and metadata addresses. Redirect and DNS-rebinding edge
+cases should still be verified before exposing the service to untrusted users.
+Jina is disabled by default; when enabled, the target URL is sent to the Jina
+Reader service. Configure `JINA_API_KEY` and `CRAWLMASTER_SECRET_KEY` through
+the environment (`.env`), not in `data/settings.json`, and do not commit
+`data/`, `output/`, checkpoints, task history, schedules, settings, or API keys.
+
+Cancellation is cooperative and depends on finite network/browser timeouts.
+The built-in scheduler runs in-process and should be treated as single-process
+unless a durable scheduler or queue is introduced.
+
+See [SECURITY.md](SECURITY.md) for vulnerability reporting and security
+boundaries.
 
 ## CLI usage
 
@@ -178,7 +213,7 @@ Open `http://localhost:8000`.
 | `/` | Start crawls and view dashboard statistics |
 | `/crawls` | Filter tasks, inspect status, cancel, and re-run crawls |
 | `/reports` | Browse reports, pages, contacts, SEO, and downloads |
-| `/schedules` | Create, edit, delete, and run one-time scheduled crawls |
+| `/schedules` | Create, edit, delete, and run one-time scheduled crawls (`Asia/Kolkata` timezone) |
 | `/settings` | Configure crawler defaults, stages, theme, and maintenance |
 
 ## Crawl lifecycle and cancellation
@@ -219,13 +254,13 @@ Runtime data is ignored by Git through `data/` in `.gitignore`.
 ```text
 data/
 ├── tasks.json                 Task history and request snapshots
-├── schedules.json             Recurring schedule definitions
+├── schedules.json             One-time schedule definitions (`Asia/Kolkata` timezone)
 ├── settings.json              Local crawler/UI settings
 └── checkpoints/
     └── <task_id>.json         Task-specific crawl checkpoints
 ```
 
-The dashboard uses task-specific checkpoints. The standalone CLI still uses the legacy root `crawl_state.json` path unless a custom checkpoint path is supplied.
+The dashboard uses task-specific checkpoints. The standalone CLI writes per-domain checkpoints under `data/checkpoints/cli_<domain>.json` and automatically migrates any matching legacy root `crawl_state.json`.
 
 Completed reports are published under:
 
@@ -286,35 +321,22 @@ DELETE /api/system/checkpoints/{task_id}
 
 ## Testing
 
-Run tests from the activated virtual environment:
-
-```powershell
-pytest tests/ -v
-```
-
-Compile-check the backend and tests:
+Run the offline test suite (matching CI) from the activated virtual environment:
 
 ```powershell
 python -m compileall -q backend tests
+pytest -m "not network"
 ```
 
-Current tests cover basic atomic JSON storage, schedule claiming, and unsafe URL rejection. More integration coverage is required for cancellation, worker shutdown, report publication, checkpoint isolation, SSRF redirects/DNS rebinding, frontend safety, and authentication.
-
-## Security and deployment notes
-
-- The dashboard is intended for local use. The `main.py --mode server` launcher binds to `127.0.0.1` by default and requires authentication before using a non-loopback host.
-- Do not commit `data/`, `output/`, checkpoints, task history, schedules, settings, or API keys.
-- URL validation blocks unsupported schemes and common private/loopback destinations. Redirect and DNS-rebinding protection still requires verification before exposing the service to untrusted users.
-- Cancellation is cooperative and depends on finite network/browser timeouts.
-- The scheduler is an in-process scheduler and should be treated as single-process unless a durable scheduler or queue is introduced.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contributor setup and PR guidelines.
 
 ## Current limitations
 
 - Full cancellation behavior inside every third-party network/browser stage is still being completed.
-- Redirect and DNS-rebinding SSRF protection requires additional verification.
+- Redirect and DNS-rebinding SSRF protection requires additional verification before untrusted multi-user exposure.
 - The Crawls page still has task log/options UI work remaining.
-- No authentication or authorization layer is currently included.
-- Runtime smoke testing requires installed project dependencies.
+- Authentication is optional on loopback (`127.0.0.1`) and required when binding to a non-loopback host via `CRAWLMASTER_TOKEN`.
+- Browser and full-pipeline smoke testing requires installed Playwright/crawler runtimes.
 
 ## License
 

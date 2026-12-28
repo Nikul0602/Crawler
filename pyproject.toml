@@ -1,11 +1,13 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "crawlmaster"
 version = "0.1.0"
 description = "Universal website crawler and crawl dashboard"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "crawl4ai>=0.8.0",
@@ -35,6 +37,7 @@ dev = [
     "respx>=0.22.0",
     "ruff>=0.11.0",
     "mypy>=1.15.0",
+    "pyrefly>=1.3.2",
 ]
 
 [tool.setuptools.packages.find]

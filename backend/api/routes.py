@@ -5,11 +5,11 @@ time so existing integrations that replace manager singletons continue to work.
 """
 
 import hmac
-import os
+import re
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from backend.api.schemas import (
@@ -19,6 +19,8 @@ from backend.api.schemas import (
 
 router = APIRouter()
 
+_CHECKPOINT_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
+
 
 def _s():
     from backend.api import server
@@ -26,15 +28,23 @@ def _s():
 
 
 @router.post("/api/auth/login")
-def login(req: LoginRequest):
+def login(req: LoginRequest, request: Request):
     s = _s(); expected = s.configured_token()
     if not expected:
         return {"authenticated": True, "auth_required": False}
     if not hmac.compare_digest(req.token, expected):
         raise HTTPException(status_code=401, detail="Invalid token")
+    session_id = s.create_session(expected)
     response = JSONResponse({"authenticated": True, "auth_required": True})
-    response.set_cookie(s.SESSION_COOKIE, expected, httponly=True, samesite="strict",
-                       secure=os.getenv("CRAWLMASTER_COOKIE_SECURE", "0").lower() in {"1", "true", "yes"})
+    response.set_cookie(
+        s.SESSION_COOKIE,
+        session_id,
+        httponly=True,
+        samesite="strict",
+        secure=s.cookie_should_be_secure(request),
+        max_age=s.session_ttl_seconds(),
+        path="/",
+    )
     return response
 
 
@@ -266,8 +276,20 @@ def clear_checkpoint():
 
 @router.delete("/api/system/checkpoints/{task_id}")
 def clear_task_checkpoint(task_id: str):
-    path = _s().CHECKPOINTS_DIR / f"{task_id}.json"
-    if path.exists(): path.unlink(); return {"success": True}
+    if not _CHECKPOINT_ID_RE.fullmatch(task_id) or ".." in task_id:
+        raise HTTPException(status_code=422, detail="Invalid task ID")
+    root = _s().CHECKPOINTS_DIR.resolve()
+    raw_path = root / f"{task_id}.json"
+    if raw_path.is_symlink():
+        raise HTTPException(status_code=422, detail="Invalid task ID")
+    candidate = raw_path.resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid task ID") from exc
+    if candidate.is_file():
+        candidate.unlink()
+        return {"success": True}
     return {"success": False, "message": "Checkpoint not found"}
 
 
