@@ -155,3 +155,64 @@ def test_dns_resolution_rejects_private_rebinding_result(monkeypatch):
         assert "private" in str(exc)
     else:
         raise AssertionError("private DNS result was accepted")
+
+
+def test_read_only_demo_mode_allows_reads_and_blocks_mutations(api, monkeypatch):
+    server, *_ = api
+    monkeypatch.setenv("CRAWLMASTER_TOKEN", "demo-secret")
+    monkeypatch.setenv("CRAWLMASTER_DEMO_MODE", "1")
+    client = TestClient(server.app)
+
+    status = client.get("/api/auth/status")
+    assert status.status_code == 200
+    assert status.json() == {
+        "auth_required": True,
+        "authenticated": False,
+        "demo_mode": True,
+    }
+
+    # Dashboard pages and GET APIs stay browsable without login.
+    for page in ("/", "/crawls", "/reports", "/schedules", "/settings"):
+        res = client.get(page, follow_redirects=False)
+        assert res.status_code == 200, (page, res.status_code)
+    assert client.get("/api/tasks").status_code == 200
+    assert client.get("/api/reports").status_code == 200
+    assert client.get("/api/settings").status_code == 200
+
+    # All mutations remain locked behind authentication.
+    for method, path, payload in (
+        ("POST", "/api/crawl", {"url": "https://example.com"}),
+        ("PUT", "/api/settings", {"max_pages": 10}),
+        ("DELETE", "/api/reports/demo.example.com", None),
+        ("POST", "/api/schedules", {"url": "https://example.com", "run_at_local": "2030-01-01T10:00"}),
+    ):
+        res = client.request(method, path, json=payload)
+        assert res.status_code == 401, (method, path, res.status_code)
+        assert "read-only demo mode" in res.json()["detail"].lower()
+
+    # Signing in unlocks authenticated state and mutations.
+    assert client.post("/api/auth/login", json={"token": "demo-secret"}).status_code == 200
+    assert client.get("/api/auth/status").json()["authenticated"] is True
+    assert (
+        client.put(
+            "/api/settings",
+            json={"max_pages": 10},
+            headers={"X-Requested-With": "XMLHttpRequest"},
+        ).status_code
+        == 200
+    )
+
+
+def test_seed_demo_data_is_idempotent(tmp_path):
+    from backend.services.demo_seed import DEMO_DOMAIN, seed_demo_data
+    from backend.services.task_manager import TaskManager
+
+    output_dir = tmp_path / "output"
+    tm = TaskManager(tmp_path / "tasks.json")
+    assert seed_demo_data(tm, output_dir) is True
+    assert (output_dir / DEMO_DOMAIN / "data.json").is_file()
+    assert (output_dir / DEMO_DOMAIN / "report.md").is_file()
+    assert (output_dir / DEMO_DOMAIN / "summary.json").is_file()
+    assert len(tm.get_all_tasks()) == 1
+    assert seed_demo_data(tm, output_dir) is False
+    assert len(tm.get_all_tasks()) == 1

@@ -90,8 +90,10 @@ async function apiFetch(url, options = {}) {
 
     if (res.status === 401) {
         if (typeof window !== 'undefined' && window.location && window.location.pathname !== '/login') {
-            window.location.href = '/login';
-            return null;
+            if (!window.__crawlmasterReadOnlyDemo) {
+                window.location.href = '/login';
+                return null;
+            }
         }
     }
 
@@ -135,6 +137,40 @@ async function apiFetch(url, options = {}) {
         return await res.json();
     }
     return await res.text();
+}
+
+// ── Read-Only Demo Banner ──────────────────────────────────────────────────
+
+async function initDemoBanner() {
+    if (typeof window === 'undefined' || window.location.pathname === '/login') return;
+    try {
+        const res = await fetch('/api/auth/status', { credentials: 'same-origin' });
+        if (!res.ok) return;
+        const status = await res.json();
+        if (!status || !status.demo_mode || status.authenticated) return;
+        window.__crawlmasterReadOnlyDemo = true;
+        if (document.getElementById('demo-mode-banner')) return;
+        const banner = document.createElement('div');
+        banner.id = 'demo-mode-banner';
+        banner.setAttribute('role', 'status');
+        banner.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;margin-bottom:16px;border-radius:8px;background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.35);color:inherit;font-size:13px;';
+        const text = document.createElement('span');
+        text.textContent = 'Read-only demo mode — browse sample crawls and reports freely. Sign in to run crawls or edit settings.';
+        const link = document.createElement('a');
+        link.href = '/login';
+        link.textContent = 'Sign in';
+        link.style.cssText = 'font-weight:600;color:#2563eb;white-space:nowrap;text-decoration:none;';
+        banner.appendChild(text);
+        banner.appendChild(link);
+        const target = document.querySelector('main.main-content') || document.body;
+        target.insertBefore(banner, target.firstChild);
+    } catch (_) {
+        // non-fatal
+    }
+}
+
+if (typeof document !== 'undefined') {
+    document.addEventListener('DOMContentLoaded', initDemoBanner);
 }
 
 // ── Toast Notification Component ───────────────────────────────────────────

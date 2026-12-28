@@ -27,6 +27,18 @@ def _s():
     return server
 
 
+@router.get("/api/auth/status")
+def auth_status(request: Request):
+    s = _s()
+    expected = s.configured_token()
+    demo = s.demo_mode_enabled()
+    return {
+        "auth_required": bool(expected),
+        "authenticated": s.is_authenticated(request) if expected else (not demo),
+        "demo_mode": demo,
+    }
+
+
 @router.post("/api/auth/login")
 def login(req: LoginRequest, request: Request):
     s = _s(); expected = s.configured_token()

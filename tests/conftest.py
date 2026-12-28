@@ -25,6 +25,7 @@ for _env_key in (
     "CRAWLMASTER_SECRET_KEY",
     "CRAWLMASTER_COOKIE_SECURE",
     "CRAWLMASTER_CORS_ORIGINS",
+    "CRAWLMASTER_DEMO_MODE",
     "JINA_API_KEY",
 ):
     os.environ[_env_key] = ""
@@ -57,6 +58,7 @@ def default_clean_env(monkeypatch):
         "CRAWLMASTER_SECRET_KEY",
         "CRAWLMASTER_COOKIE_SECURE",
         "CRAWLMASTER_CORS_ORIGINS",
+        "CRAWLMASTER_DEMO_MODE",
         "JINA_API_KEY",
     ):
         monkeypatch.setenv(key, "")
