@@ -22,8 +22,7 @@ COPY main.py ./
 RUN python3 -m pip install --upgrade pip \
     && python3 -m pip install . "playwright==${PLAYWRIGHT_VERSION}" \
     && mkdir -p /app/data/checkpoints /app/output /home/appuser/.crawl4ai \
-    && chown -R appuser:appuser /app /home/appuser \
-    && chmod -R a+rX /ms-playwright
+    && chown -R appuser:appuser /app /home/appuser
 
 USER appuser
 
