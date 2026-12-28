@@ -9,7 +9,11 @@ from backend.services.storage import read_json_safe, write_json_atomic
 from backend.services.task_manager import TaskManager
 
 
-def test_progress_updates_are_debounced(tmp_path):
+def test_progress_updates_are_debounced(tmp_path, monkeypatch):
+    import backend.services.task_manager as task_manager_module
+
+    # Simulate a freshly booted runner where time.monotonic() < progress_write_interval.
+    monkeypatch.setattr(task_manager_module.time, "monotonic", lambda: 10.0)
     manager = TaskManager(tmp_path / "tasks.json")
     task_id = manager.create_task("https://example.com")
     writes = 0
