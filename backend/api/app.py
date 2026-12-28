@@ -46,6 +46,12 @@ except ValueError:
     _WRITE_RATE_LIMIT = 30
 _write_rate_limiter = WriteRateLimiter(_WRITE_RATE_LIMIT)
 
+try:
+    _LOGIN_RATE_LIMIT = max(1, int(os.getenv("LOGIN_REQUESTS_PER_MINUTE", "10")))
+except ValueError:
+    _LOGIN_RATE_LIMIT = 10
+_login_rate_limiter = WriteRateLimiter(_LOGIN_RATE_LIMIT)
+
 PUBLIC_HEALTH_PATHS = {"/health", "/healthz", "/api/health", "/api/healthz"}
 
 class SecurityMiddleware(BaseHTTPMiddleware):
@@ -55,8 +61,11 @@ class SecurityMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         token_configured = bool(configured_token())
         is_login = path in {"/api/auth/login", "/login"}
-        if path.startswith("/api/") and path != "/api/auth/login" and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-            client_id = request.client.host if request.client else "unknown"
+        client_id = request.client.host if request.client else "unknown"
+        if path == "/api/auth/login" and request.method == "POST":
+            if not _login_rate_limiter.allow(client_id):
+                return JSONResponse({"detail": "Too many login attempts"}, status_code=429)
+        elif path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             if not _write_rate_limiter.allow(client_id):
                 return JSONResponse({"detail": "Write rate limit exceeded"}, status_code=429)
         if token_configured and not is_login and path.startswith("/api/"):
@@ -70,7 +79,10 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
-        response.headers.setdefault("Content-Security-Policy-Report-Only", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'")
+        response.headers.setdefault(
+            "Content-Security-Policy-Report-Only",
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'",
+        )
         return response
 
 

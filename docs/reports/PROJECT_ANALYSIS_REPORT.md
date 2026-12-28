@@ -35,15 +35,15 @@ whole task file on every page)**, **a monolithic API module**, **dependency hygi
 
 | # | Finding | Location | Recommendation |
 |---|---|---|---|
-| S1 | The CLI server launcher binds to `0.0.0.0`; running `backend.api.server` directly defaults to `127.0.0.1` | [main.py:416](file:///d:/YT/Crawler/main.py#L416) | Make the CLI default to `127.0.0.1`; require explicit opt-in for network exposure and add `--host/--port` flags |
-| S2 | No authentication/authorization on any endpoint (including delete, settings, and clear-checkpoint) | [server.py](file:///d:/YT/Crawler/backend/api/server.py) | Add an API-token or session login (FastAPI dependency) |
-| S3 | SSRF validation only runs on the **start URL**. Redirects (`follow_redirects=True`), sitemap URLs, discovered links, and browser stages are not re-validated | [stage_httpx.py:53](file:///d:/YT/Crawler/backend/stages/stage_httpx.py#L53), [orchestrator.py](file:///d:/YT/Crawler/backend/crawler/orchestrator.py) | Validate every URL before fetching; use a custom transport that checks the resolved IP at connect time (protects against DNS rebinding); validate every redirect hop |
-| S4 | `rerun` does **not** re-validate the stored URL | [server.py:662](file:///d:/YT/Crawler/backend/api/server.py#L662-L686) | Call `validate_crawl_url()` again on rerun |
-| S5 | `validate_crawl_url` blocks a fixed list of hosts but misses IPv4-mapped IPv6, `is_global` checks, and CGNAT (`100.64/10`) | [url_validator.py](file:///d:/YT/Crawler/backend/services/url_validator.py) | Use `not address.is_global` and unwrap `ipv4_mapped` |
-| S6 | Jina API key is stored in plaintext in `data/settings.json` | [settings_manager.py](file:///d:/YT/Crawler/backend/services/settings_manager.py) | Load it from an env var / `.env` (python-dotenv) or the OS keyring |
+| S1 | The CLI server launcher binds to `0.0.0.0`; running `backend.api.server` directly defaults to `127.0.0.1` | [main.py:416](../../main.py#L416) | Make the CLI default to `127.0.0.1`; require explicit opt-in for network exposure and add `--host/--port` flags |
+| S2 | No authentication/authorization on any endpoint (including delete, settings, and clear-checkpoint) | [server.py](../../backend/api/server.py) | Add an API-token or session login (FastAPI dependency) |
+| S3 | SSRF validation only runs on the **start URL**. Redirects (`follow_redirects=True`), sitemap URLs, discovered links, and browser stages are not re-validated | [stage_httpx.py:53](../../backend/stages/stage_httpx.py#L53), [orchestrator.py](../../backend/crawler/orchestrator.py) | Validate every URL before fetching; use a custom transport that checks the resolved IP at connect time (protects against DNS rebinding); validate every redirect hop |
+| S4 | `rerun` does **not** re-validate the stored URL | [server.py:662](../../backend/api/server.py#L662-L686) | Call `validate_crawl_url()` again on rerun |
+| S5 | `validate_crawl_url` blocks a fixed list of hosts but misses IPv4-mapped IPv6, `is_global` checks, and CGNAT (`100.64/10`) | [url_validator.py](../../backend/services/url_validator.py) | Use `not address.is_global` and unwrap `ipv4_mapped` |
+| S6 | Jina API key is stored in plaintext in `data/settings.json` | [settings_manager.py](../../backend/services/settings_manager.py) | Load it from an env var / `.env` (python-dotenv) or the OS keyring |
 | S7 | No CSRF protection, CORS policy, or security headers (CSP, X-Frame-Options) | server | Add middleware; once a CSP is in place, remove inline styles from templates |
-| S8 | Uncapped concurrent crawls → easy resource exhaustion (DoS) | [server.py:578](file:///d:/YT/Crawler/backend/api/server.py#L578) | Add a global semaphore / max active crawls, plus per-IP rate limiting |
-| S9 | Frontend loads its notification icon from a third-party CDN (flaticon) | [app.js:260](file:///d:/YT/Crawler/frontend/scripts/app.js#L260) | Use the local `/static/assets/logo.png` |
+| S8 | Uncapped concurrent crawls → easy resource exhaustion (DoS) | [server.py:578](../../backend/api/server.py#L578) | Add a global semaphore / max active crawls, plus per-IP rate limiting |
+| S9 | Frontend loads its notification icon from a third-party CDN (flaticon) | [app.js:260](../../frontend/scripts/app.js#L260) | Use the local `/static/assets/logo.png` |
 | S10 | The Jina stage sends target URLs to a third-party service, which can leak internal/private targets | `stage_jina.py` | Document this; keep Jina disabled by default for sensitive use |
 
 ### 2.2 Backend Architecture
@@ -104,9 +104,9 @@ whole task file on every page)**, **a monolithic API module**, **dependency hygi
 
 | # | Finding | Location | Recommendation |
 |---|---|---|---|
-| F1 | Placeholder buttons: "View Logs", "More Options", and a notification bell that shows `alert('coming soon')` | [app.js:31, 185-186](file:///d:/YT/Crawler/frontend/scripts/app.js#L185-L186) | Implement them or remove them |
-| F2 | Polling is hardcoded to 2000 ms and ignores the `polling_interval` setting | [app.js:283](file:///d:/YT/Crawler/frontend/scripts/app.js#L283) | Read it from `/api/settings`; pause polling when the tab is hidden (`visibilitychange`) |
-| F3 | A 422 from `/api/crawl` (invalid URL) fails **silently** (no `task_id`, no message) | [app.js:66-80](file:///d:/YT/Crawler/frontend/scripts/app.js#L66-L80) | Check `res.ok` and show `detail` in a toast |
+| F1 | Placeholder buttons: "View Logs", "More Options", and a notification bell that shows `alert('coming soon')` | [app.js:31, 185-186](../../frontend/scripts/app.js#L185-L186) | Implement them or remove them |
+| F2 | Polling is hardcoded to 2000 ms and ignores the `polling_interval` setting | [app.js:283](../../frontend/scripts/app.js#L283) | Read it from `/api/settings`; pause polling when the tab is hidden (`visibilitychange`) |
+| F3 | A 422 from `/api/crawl` (invalid URL) fails **silently** (no `task_id`, no message) | [app.js:66-80](../../frontend/scripts/app.js#L66-L80) | Check `res.ok` and show `detail` in a toast |
 | F4 | No per-crawl options on the home form (only the URL) | `index.html` | Add an "Advanced" panel (pages, depth, delay, robots) |
 | F5 | Notification permission is requested on page load (browsers penalize this) | app.js:22 | Ask on user action |
 | F6 | The sidebar/header is duplicated across 5 HTML pages; all rendering uses `innerHTML` template strings | `pages/*.html` | Move shared layout into a JS module or a server-side template (Jinja2 is already a dependency); prefer `textContent` and DOM APIs |
@@ -119,7 +119,7 @@ whole task file on every page)**, **a monolithic API module**, **dependency hygi
 
 | # | Finding | Recommendation |
 |---|---|---|
-| M1 | `--all-jobs` branch contains dead variables (`all_jobs`, `extractor_all`), re-imports `ITJobExtractor as IE`, and calls private `_extract_from_html`, `_deduplicate`, and `_is_it_job` | [main.py:310-326](file:///d:/YT/Crawler/main.py#L310-L326) → replace with `extractor.extract(response, it_only=not args.all_jobs)` |
+| M1 | `--all-jobs` branch contains dead variables (`all_jobs`, `extractor_all`), re-imports `ITJobExtractor as IE`, and calls private `_extract_from_html`, `_deduplicate`, and `_is_it_job` | [main.py:310-326](../../main.py#L310-L326) → replace with `extractor.extract(response, it_only=not args.all_jobs)` |
 | M2 | Redundant `import sys, asyncio` inside `run_server` | Remove |
 | M3 | CLI does not call `validate_crawl_url` or normalize the URL | Validate it (allow private hosts behind a `--allow-private` flag) |
 | M4 | No `--host`, `--port`, `--log-file`, or `--checkpoint` flags | Add them |

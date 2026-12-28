@@ -50,10 +50,10 @@ Phase E: Automated Tests          [Issue 18]
 **Problem**: All crawls write to `PROJECT_ROOT / "crawl_state.json"`. Concurrent crawls corrupt each other.
 
 **Files to change**:
-- [backend/paths.py](file:///d:/YT/Crawler/backend/paths.py)
-- [backend/core/config.py](file:///d:/YT/Crawler/backend/core/config.py)
-- [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) — `_async_crawl_task()`
-- [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) — `POST /api/system/clear-checkpoint`
+- [backend/paths.py](../../backend/paths.py)
+- [backend/core/config.py](../../backend/core/config.py)
+- [backend/api/server.py](../../backend/api/server.py) — `_async_crawl_task()`
+- [backend/api/server.py](../../backend/api/server.py) — `POST /api/system/clear-checkpoint`
 
 **Exact changes**:
 
@@ -111,7 +111,7 @@ def clear_all_checkpoints():
 **Problem**: `generate_markdown_report()` and `export_json()` write directly to `output/{domain}/`. A running read (download/detail) can see partial files.
 
 **Files to change**:
-- [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) — `_async_crawl_task()` output section (lines 265–272)
+- [backend/api/server.py](../../backend/api/server.py) — `_async_crawl_task()` output section (lines 265–272)
 
 **Exact change in `_async_crawl_task()`**:
 ```python
@@ -161,9 +161,9 @@ if tmp_dir.exists():
 **Problem**: `request_config` stored in task is `{max_pages: None, max_depth: None, ...}` (raw request values). Re-run uses `cfg.get("max_pages", 200)` and can therefore use **newer** user settings instead of the original effective values.
 
 **Files to change**:
-- [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) — `POST /api/crawl` route
-- [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) — `_async_crawl_task()` (move resolution earlier)
-- [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) — `POST /api/tasks/{task_id}/rerun`
+- [backend/api/server.py](../../backend/api/server.py) — `POST /api/crawl` route
+- [backend/api/server.py](../../backend/api/server.py) — `_async_crawl_task()` (move resolution earlier)
+- [backend/api/server.py](../../backend/api/server.py) — `POST /api/tasks/{task_id}/rerun`
 
 **Exact change in `POST /api/crawl`**:
 ```python
@@ -217,7 +217,7 @@ req = CrawlRequest(url=original["url"], **cfg)  # all values are concrete, no No
 **Problem**: `_next_run_from_cron()` silently falls back to `+1 day` when croniter throws. No validation at create/update time.
 
 **Files to change**:
-- [backend/services/schedule_manager.py](file:///d:/YT/Crawler/backend/services/schedule_manager.py)
+- [backend/services/schedule_manager.py](../../backend/services/schedule_manager.py)
 
 **Exact changes**:
 
@@ -262,7 +262,7 @@ if data.get("frequency") == "custom":
     _validate_cron_expr(ce)
 ```
 
-In [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) — catch ValueError from `create()`/`update()` and return `422`:
+In [backend/api/server.py](../../backend/api/server.py) — catch ValueError from `create()`/`update()` and return `422`:
 ```python
 @app.post("/api/schedules")
 def create_schedule(req: ScheduleCreateRequest):
@@ -292,7 +292,7 @@ def update_schedule(sched_id: str, req: ScheduleCreateRequest):
 
 **Files to change**:
 - **[NEW]** `backend/services/url_validator.py`
-- [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) — `POST /api/crawl`, `POST /api/schedules`, `PUT /api/schedules/{id}`
+- [backend/api/server.py](../../backend/api/server.py) — `POST /api/crawl`, `POST /api/schedules`, `PUT /api/schedules/{id}`
 
 **Create `backend/services/url_validator.py`**:
 ```python
@@ -393,7 +393,7 @@ if req.url:
 
 **Problem**: `_dir_size_mb()` in `server.py` uses `p.rglob("*")` and follows symlinks, which can measure files outside `output/` or `data/`.
 
-**File to change**: [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) — `GET /api/system/storage`
+**File to change**: [backend/api/server.py](../../backend/api/server.py) — `GET /api/system/storage`
 
 **Exact change**:
 ```python
@@ -423,7 +423,7 @@ for f in p.rglob("*"):
 
 **Problem**: `GET /api/status/{task_id}` returns `{"error": "Task not found"}` with HTTP 200 instead of 404.
 
-**File to change**: [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py)
+**File to change**: [backend/api/server.py](../../backend/api/server.py)
 
 **Exact change** (lines 354–359):
 ```python
@@ -461,9 +461,9 @@ def get_status(task_id: str):
 **Problem**: The `cancellation_event` is only checked at the top of the `_run_crawl_loop` iteration. A page fetch blocked inside a browser or HTTP stage can keep running indefinitely.
 
 **Files to change**:
-- [backend/crawler/orchestrator.py](file:///d:/YT/Crawler/backend/crawler/orchestrator.py) — `_run_crawl_loop()`
-- [backend/crawler/orchestrator.py](file:///d:/YT/Crawler/backend/crawler/orchestrator.py) — `_process_page()` (must forward cancellation check to pipeline or abort early)
-- [backend/core/config.py](file:///d:/YT/Crawler/backend/core/config.py) — Add `cancellation_timeout_seconds` to `CrawlerConfig`
+- [backend/crawler/orchestrator.py](../../backend/crawler/orchestrator.py) — `_run_crawl_loop()`
+- [backend/crawler/orchestrator.py](../../backend/crawler/orchestrator.py) — `_process_page()` (must forward cancellation check to pipeline or abort early)
+- [backend/core/config.py](../../backend/core/config.py) — Add `cancellation_timeout_seconds` to `CrawlerConfig`
 
 **Exact changes**:
 
@@ -509,7 +509,7 @@ async def _process_entry(e: QueueEntry = entry) -> PageData | None:
     return await self._process_page(e.url, e.depth, cancellation_event)
 ```
 
-**Add grace-period config to `CrawlerConfig`** in [backend/core/config.py](file:///d:/YT/Crawler/backend/core/config.py):
+**Add grace-period config to `CrawlerConfig`** in [backend/core/config.py](../../backend/core/config.py):
 ```python
 cancellation_grace_seconds: int = 30  # max time to wait for in-flight pages to finish
 ```
@@ -542,7 +542,7 @@ if active_tasks and stop_reason == "cancelled":
 
 **The fix is correct-by-construction** with the existing architecture — the final status update must be the last operation in `_run_crawl_worker`, not inside `_async_crawl_task`.
 
-**File to change**: [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py)
+**File to change**: [backend/api/server.py](../../backend/api/server.py)
 
 **Refactor `_run_crawl_worker` and `_async_crawl_task`**:
 ```python
@@ -588,7 +588,7 @@ if cancel_event is not None and cancel_event.is_set():
 
 **Problem**: `DELETE /api/schedules/{id}?cancel_active=true` signals active tasks and immediately deletes the schedule and returns HTTP 200. The crawl may still be running.
 
-**File to change**: [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py)
+**File to change**: [backend/api/server.py](../../backend/api/server.py)
 
 **Exact change**:
 ```python
@@ -636,7 +636,7 @@ def delete_schedule(sched_id: str, cancel_active: bool = Query(default=False)):
 
 **Problem**: In `_schedule_checker_loop`, `get_due_schedules()` and `claim_schedule()` are called in two separate steps without a combined lock, allowing the scheduler to race with "Run Now".
 
-**File to change**: [backend/services/schedule_manager.py](file:///d:/YT/Crawler/backend/services/schedule_manager.py)
+**File to change**: [backend/services/schedule_manager.py](../../backend/services/schedule_manager.py)
 
 **Add a new atomic method `claim_due_schedule()`**:
 ```python
@@ -686,7 +686,7 @@ def claim_due_schedule(self, sched_id: str, task_id: str) -> Optional[Dict[str, 
     return sched
 ```
 
-**In [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) — `_schedule_checker_loop()`**: Replace the two-step `get_due_schedules()` + `claim_schedule()` with the atomic version:
+**In [backend/api/server.py](../../backend/api/server.py) — `_schedule_checker_loop()`**: Replace the two-step `get_due_schedules()` + `claim_schedule()` with the atomic version:
 ```python
 # BEFORE:
 due = schedule_manager.get_due_schedules()
@@ -727,7 +727,7 @@ for sched in due:
 
 **Problem**: `_async_crawl_task()` has four separate finalization paths (completed, failed, cancelled-from-success, cancelled-from-exception) duplicating schedule status updates and timestamp logic. An exception in the cancellation branch can leave a schedule at `last_run_status = "Running"`.
 
-**File to change**: [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py)
+**File to change**: [backend/api/server.py](../../backend/api/server.py)
 
 **Add a single finalizer function**:
 ```python
@@ -777,7 +777,7 @@ def _finalize_task(
 
 **Problem**: `get_report_detail()` and `get_pages()` both call `json.load()` on the full 3MB+ `data.json` file every time.
 
-**File to change**: [backend/services/report_manager.py](file:///d:/YT/Crawler/backend/services/report_manager.py)
+**File to change**: [backend/services/report_manager.py](../../backend/services/report_manager.py)
 
 **Fix `get_report_detail()`**: This route is used to show metadata + first N pages. Since `summary.json` already exists for new reports, read it for the metadata and then read only the pages slice:
 
@@ -835,7 +835,7 @@ if data_file.stat().st_size > 50 * 1024 * 1024:  # 50MB guard
 
 **Problem**: `stream_csv()` calls `json.load()` which fully buffers the 3MB+ file before the first row is yielded to the client.
 
-**File to change**: [backend/services/report_manager.py](file:///d:/YT/Crawler/backend/services/report_manager.py)
+**File to change**: [backend/services/report_manager.py](../../backend/services/report_manager.py)
 
 **Fix `stream_csv()` generator**:
 ```python
@@ -897,7 +897,7 @@ def stream_csv(self, domain: str) -> Optional[Iterator[str]]:
     return _generate()
 ```
 
-Add `ijson` to [requirements.txt](file:///d:/YT/Crawler/requirements.txt) as an optional dependency:
+Add `ijson` to [requirements.txt](../../requirements.txt) as an optional dependency:
 ```
 ijson>=3.2.3
 ```
@@ -910,7 +910,7 @@ ijson>=3.2.3
 
 **Problem**: `SettingsUpdateRequest` has all `Optional` fields with no bounds. Invalid values like `max_pages=-1` or `delay="yes"` are silently skipped.
 
-**File to change**: [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py)
+**File to change**: [backend/api/server.py](../../backend/api/server.py)
 
 **Replace `SettingsUpdateRequest` with a bounded model**:
 ```python
@@ -934,7 +934,7 @@ class SettingsUpdateRequest(BaseModel):
 
 Pydantic will now automatically return HTTP 422 with field-level error details when bounds are violated.
 
-Also fix `update_settings()` in [backend/services/settings_manager.py](file:///d:/YT/Crawler/backend/services/settings_manager.py) to remove the `pass` on invalid values — values arriving here are already validated by Pydantic, so the silent skip is redundant. Remove it and let proper types flow through:
+Also fix `update_settings()` in [backend/services/settings_manager.py](../../backend/services/settings_manager.py) to remove the `pass` on invalid values — values arriving here are already validated by Pydantic, so the silent skip is redundant. Remove it and let proper types flow through:
 ```python
 # Remove the try/except with pass — replace with direct assignment:
 raw[key] = value
@@ -948,9 +948,9 @@ raw[key] = value
 
 ### D1: Implement Crawls Table Actions *(Issue 13)*
 
-**Problem**: "View Logs" and "More Options" buttons in [crawls.html](file:///d:/YT/Crawler/frontend/crawls.html) are styled `display-only` with `title="(coming soon)"` — they do nothing.
+**Problem**: "View Logs" and "More Options" buttons in [crawls.html](../../frontend/pages/crawls.html) are styled `display-only` with `title="(coming soon)"` — they do nothing.
 
-**File to change**: [frontend/crawls.html](file:///d:/YT/Crawler/frontend/crawls.html) — the `tr.innerHTML` template (lines 558+)
+**File to change**: [frontend/crawls.html](../../frontend/pages/crawls.html) — the `tr.innerHTML` template (lines 558+)
 
 **Replace the two `display-only` buttons** with functional implementations:
 
@@ -1043,7 +1043,7 @@ Add the drawer HTML element above `</div>` in the body:
 </div>
 ```
 
-Add drawer CSS to [frontend/styles.css](file:///d:/YT/Crawler/frontend/styles.css):
+Add drawer CSS to [frontend/styles.css](../../frontend/styles/styles.css):
 ```css
 .side-drawer {
     position: fixed; top: 0; right: -420px; width: 420px; height: 100vh;
@@ -1070,10 +1070,10 @@ Add drawer CSS to [frontend/styles.css](file:///d:/YT/Crawler/frontend/styles.cs
 **Problem**: Crawler-derived values (URLs, page titles, error messages, contact data) are interpolated via template literals into `innerHTML`, which can execute arbitrary HTML/JavaScript from a malicious crawled page.
 
 **Files to change**:
-- [frontend/crawls.html](file:///d:/YT/Crawler/frontend/crawls.html) — `tr.innerHTML` template (line 558)
-- [frontend/app.js](file:///d:/YT/Crawler/frontend/app.js) — `tr.innerHTML` template (line 147)
-- [frontend/reports.js](file:///d:/YT/Crawler/frontend/reports.js) — multiple `innerHTML` templates
-- [frontend/schedules.js](file:///d:/YT/Crawler/frontend/schedules.js) — `tr.innerHTML` template (line 114)
+- [frontend/crawls.html](../../frontend/pages/crawls.html) — `tr.innerHTML` template (line 558)
+- [frontend/app.js](../../frontend/scripts/app.js) — `tr.innerHTML` template (line 147)
+- [frontend/reports.js](../../frontend/scripts/reports.js) — multiple `innerHTML` templates
+- [frontend/schedules.js](../../frontend/scripts/schedules.js) — `tr.innerHTML` template (line 114)
 
 **Strategy**: Add a shared `escapeHtml()` utility and use `textContent` for all untrusted string values. Only use `innerHTML` for trusted static markup (no user data embedded).
 
@@ -1295,36 +1295,36 @@ httpx>=0.27
 
 | File | Change | Issues Addressed |
 |---|---|---|
-| [backend/paths.py](file:///d:/YT/Crawler/backend/paths.py) | Add `CHECKPOINTS_DIR` | A1/6 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Task-specific checkpoint path | A1/6 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Atomic tmp-then-promote report publication | A2/7 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Store resolved effective config (not Nones) | A3/10 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Re-run uses stored snapshot | A3/10 |
-| [backend/services/schedule_manager.py](file:///d:/YT/Crawler/backend/services/schedule_manager.py) | Validate & require cron; remove silent fallback | A4/12 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Raise 422 on cron ValueError | A4/12 |
+| [backend/paths.py](../../backend/paths.py) | Add `CHECKPOINTS_DIR` | A1/6 |
+| [backend/api/server.py](../../backend/api/server.py) | Task-specific checkpoint path | A1/6 |
+| [backend/api/server.py](../../backend/api/server.py) | Atomic tmp-then-promote report publication | A2/7 |
+| [backend/api/server.py](../../backend/api/server.py) | Store resolved effective config (not Nones) | A3/10 |
+| [backend/api/server.py](../../backend/api/server.py) | Re-run uses stored snapshot | A3/10 |
+| [backend/services/schedule_manager.py](../../backend/services/schedule_manager.py) | Validate & require cron; remove silent fallback | A4/12 |
+| [backend/api/server.py](../../backend/api/server.py) | Raise 422 on cron ValueError | A4/12 |
 | **[NEW]** `backend/services/url_validator.py` | SSRF protection: scheme + IP validation | A5/15 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Call `validate_crawl_url()` in crawl + schedule routes | A5/15 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Symlink-safe `_dir_size_mb()` | A6/16 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | `/api/status/{id}` returns 404 not 200 | A7/17 |
-| [backend/crawler/orchestrator.py](file:///d:/YT/Crawler/backend/crawler/orchestrator.py) | Short poll interval when cancellation pending; forward event to `_process_page`; grace-period gather | B1/1 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | `_run_crawl_worker.finally` sets `Cancelled` after thread exits | B2/2 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Remove `Cancelled` status sets from `_async_crawl_task` | B2/2 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | `DELETE /api/schedules/{id}` returns 202 when cancellation pending | B3/3 |
-| [frontend/schedules.js](file:///d:/YT/Crawler/frontend/schedules.js) | Handle 202 response for schedule deletion | B3/3 |
-| [backend/services/schedule_manager.py](file:///d:/YT/Crawler/backend/services/schedule_manager.py) | Add `claim_due_schedule()` atomic method | B4/4 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Replace 2-step claim with `claim_due_schedule()` in scheduler loop and run-now | B4/4 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Add `_finalize_task()` centralizer; replace all scattered finalization | B5/5 |
-| [backend/services/report_manager.py](file:///d:/YT/Crawler/backend/services/report_manager.py) | Bounded `get_report_detail()`; file-size guard in `get_pages()` | C1/8 |
-| [backend/services/report_manager.py](file:///d:/YT/Crawler/backend/services/report_manager.py) | `stream_csv()` uses `ijson` if available | C2/9 |
-| [requirements.txt](file:///d:/YT/Crawler/requirements.txt) | Add `ijson>=3.2.3` | C2/9 |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Pydantic bounds on `SettingsUpdateRequest` | C3/11 |
-| [backend/services/settings_manager.py](file:///d:/YT/Crawler/backend/services/settings_manager.py) | Remove silent `pass` on invalid values | C3/11 |
-| [frontend/crawls.html](file:///d:/YT/Crawler/frontend/crawls.html) | Implement "View Logs" drawer + "More Options" popover | D1/13 |
-| [frontend/styles.css](file:///d:/YT/Crawler/frontend/styles.css) | Add `.side-drawer` styles | D1/13 |
-| [frontend/crawls.html](file:///d:/YT/Crawler/frontend/crawls.html) | Replace `innerHTML` template with `escapeHtml()` or DOM API | D2/14 |
-| [frontend/app.js](file:///d:/YT/Crawler/frontend/app.js) | Replace `innerHTML` template with `escapeHtml()` or DOM API | D2/14 |
-| [frontend/reports.js](file:///d:/YT/Crawler/frontend/reports.js) | Replace `innerHTML` with DOM API for contact/page data | D2/14 |
-| [frontend/schedules.js](file:///d:/YT/Crawler/frontend/schedules.js) | Replace `innerHTML` template with `escapeHtml()` or DOM API | D2/14 |
+| [backend/api/server.py](../../backend/api/server.py) | Call `validate_crawl_url()` in crawl + schedule routes | A5/15 |
+| [backend/api/server.py](../../backend/api/server.py) | Symlink-safe `_dir_size_mb()` | A6/16 |
+| [backend/api/server.py](../../backend/api/server.py) | `/api/status/{id}` returns 404 not 200 | A7/17 |
+| [backend/crawler/orchestrator.py](../../backend/crawler/orchestrator.py) | Short poll interval when cancellation pending; forward event to `_process_page`; grace-period gather | B1/1 |
+| [backend/api/server.py](../../backend/api/server.py) | `_run_crawl_worker.finally` sets `Cancelled` after thread exits | B2/2 |
+| [backend/api/server.py](../../backend/api/server.py) | Remove `Cancelled` status sets from `_async_crawl_task` | B2/2 |
+| [backend/api/server.py](../../backend/api/server.py) | `DELETE /api/schedules/{id}` returns 202 when cancellation pending | B3/3 |
+| [frontend/schedules.js](../../frontend/scripts/schedules.js) | Handle 202 response for schedule deletion | B3/3 |
+| [backend/services/schedule_manager.py](../../backend/services/schedule_manager.py) | Add `claim_due_schedule()` atomic method | B4/4 |
+| [backend/api/server.py](../../backend/api/server.py) | Replace 2-step claim with `claim_due_schedule()` in scheduler loop and run-now | B4/4 |
+| [backend/api/server.py](../../backend/api/server.py) | Add `_finalize_task()` centralizer; replace all scattered finalization | B5/5 |
+| [backend/services/report_manager.py](../../backend/services/report_manager.py) | Bounded `get_report_detail()`; file-size guard in `get_pages()` | C1/8 |
+| [backend/services/report_manager.py](../../backend/services/report_manager.py) | `stream_csv()` uses `ijson` if available | C2/9 |
+| [requirements.txt](../../requirements.txt) | Add `ijson>=3.2.3` | C2/9 |
+| [backend/api/server.py](../../backend/api/server.py) | Pydantic bounds on `SettingsUpdateRequest` | C3/11 |
+| [backend/services/settings_manager.py](../../backend/services/settings_manager.py) | Remove silent `pass` on invalid values | C3/11 |
+| [frontend/crawls.html](../../frontend/pages/crawls.html) | Implement "View Logs" drawer + "More Options" popover | D1/13 |
+| [frontend/styles.css](../../frontend/styles/styles.css) | Add `.side-drawer` styles | D1/13 |
+| [frontend/crawls.html](../../frontend/pages/crawls.html) | Replace `innerHTML` template with `escapeHtml()` or DOM API | D2/14 |
+| [frontend/app.js](../../frontend/scripts/app.js) | Replace `innerHTML` template with `escapeHtml()` or DOM API | D2/14 |
+| [frontend/reports.js](../../frontend/scripts/reports.js) | Replace `innerHTML` with DOM API for contact/page data | D2/14 |
+| [frontend/schedules.js](../../frontend/scripts/schedules.js) | Replace `innerHTML` template with `escapeHtml()` or DOM API | D2/14 |
 | **[NEW]** `tests/conftest.py` | Isolated tmp fixtures | E1/18 |
 | **[NEW]** `tests/test_security.py` | SSRF, traversal, symlink, error contract tests | E1/18 |
 | **[NEW]** `tests/test_settings.py` | Bounds, masking, precedence tests | E1/18 |

@@ -277,7 +277,7 @@ India does not use daylight-saving transitions, so DST ambiguity and nonexistent
 
 ## Change 1: Backend — Add Query Parameters to `GET /api/tasks`
 
-**File**: [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py)
+**File**: [backend/api/server.py](../../backend/api/server.py)
 
 **Why**: The frontend needs two things the current endpoint doesn't offer:
 - A `limit` parameter (for the dashboard's 5-recent cap)
@@ -331,7 +331,7 @@ def get_all_tasks(limit: Optional[int] = Query(default=None, ge=1, le=1000)):
 
 ## Change 2: Backend — Add Active-Run Count to `GET /api/schedules`
 
-**File**: [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py)
+**File**: [backend/api/server.py](../../backend/api/server.py)
 
 **Why**: The Schedules page needs to show a "Running Now" badge when a schedule has an active task. Currently `GET /api/schedules` returns schedule data but nothing about whether there is a currently running task for that schedule.
 
@@ -372,7 +372,7 @@ def list_schedules():
 
 ## Change 3: Frontend — Schedules Page (`schedules.js`)
 
-**File**: [frontend/scripts/schedules.js](file:///d:/YT/Crawler/frontend/scripts/schedules.js)
+**File**: [frontend/scripts/schedules.js](../../frontend/scripts/schedules.js)
 
 ### 3A: Fix Pill Filter Logic
 
@@ -440,7 +440,7 @@ The status column currently shows only the toggle switch. Add a "Running Now" in
 </td>`
 ```
 
-**Add "Running Now" badge styles** to [frontend/styles/styles.css](file:///d:/YT/Crawler/frontend/styles/styles.css) (or inside the `<style>` block in schedules.html):
+**Add "Running Now" badge styles** to [frontend/styles/styles.css](../../frontend/styles/styles.css) (or inside the `<style>` block in schedules.html):
 
 ```css
 .running-now-badge {
@@ -530,7 +530,7 @@ armRefresh();
 
 ## Change 4: Frontend — Crawls Page (`crawls.html`)
 
-**File**: [frontend/pages/crawls.html](file:///d:/YT/Crawler/frontend/pages/crawls.html)
+**File**: [frontend/pages/crawls.html](../../frontend/pages/crawls.html)
 
 The relevant JS is in the `<script>` block inside crawls.html (confirmed: there is no separate crawls.js file).
 
@@ -577,7 +577,7 @@ const modeLabel = task.schedule_id
 
 ## Change 5: Frontend — Dashboard (`app.js`)
 
-**File**: [frontend/scripts/app.js](file:///d:/YT/Crawler/frontend/scripts/app.js)
+**File**: [frontend/scripts/app.js](../../frontend/scripts/app.js)
 
 ### 5A: Cap Recent Crawls Table at 5
 
@@ -658,22 +658,22 @@ Add CSS for `.sched-tag` to `styles.css`:
 
 | File | Change | Lines Affected |
 |---|---|---|
-| [backend/services/schedule_manager.py](file:///d:/YT/Crawler/backend/services/schedule_manager.py) | Add atomic one-time schedule claim/dispatch state, `run_at`/`automatic_dispatched` persistence, duplicate-run rejection, terminal-state updates, and separate automatic/manual claim rules | Create/update/claim methods |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Update the scheduler loop to claim once, retain one-time schedules, set `next_run_at = None`, and never dispatch a completed one-time schedule again | `_schedule_checker_loop()` |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Update `Run Now` to use the same atomic claim path, retain the schedule, and return `409` for an already-active run | `run_schedule_now()` |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Validate and pass the one-time `run_at` and browser `timezone` fields for schedule create/update; retain cron fields only for legacy records | `ScheduleCreateRequest`, create/update routes |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Add `limit` param + `schedule_enabled` enrichment to `GET /api/tasks` | Lines 389–391 → replace |
-| [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py) | Add `has_active_run` enrichment to `GET /api/schedules` | Lines 543–545 → replace |
-| [frontend/scripts/schedules.js](file:///d:/YT/Crawler/frontend/scripts/schedules.js) | Filter tabs/counts by `enabled`; use `has_active_run` only for running badges and status text | Lines 90–94, 98–102 |
-| [frontend/scripts/schedules.js](file:///d:/YT/Crawler/frontend/scripts/schedules.js) | Add "Running Now" badge to schedule row status cell | Lines 115–142 |
-| [frontend/scripts/schedules.js](file:///d:/YT/Crawler/frontend/scripts/schedules.js) | Update Last Run cell to show "In Progress…" during active run | Lines 111–113, 128 |
-| [frontend/scripts/schedules.js](file:///d:/YT/Crawler/frontend/scripts/schedules.js) | Replace `setInterval` with adaptive-rate `armRefresh()` | Line 238 |
-| [frontend/pages/crawls.html](file:///d:/YT/Crawler/frontend/pages/crawls.html) | Add `visibleTasks` filter to hide all paused-schedule tasks while preserving manual/orphaned tasks | After fetch, before render |
-| [frontend/pages/crawls.html](file:///d:/YT/Crawler/frontend/pages/crawls.html) | Update Mode badge to show "scheduled" vs "manual" | Line 591 |
-| [frontend/scripts/app.js](file:///d:/YT/Crawler/frontend/scripts/app.js) | Slice `allTasks` to 5 for table, keep full array for stats | Lines 99–108 |
-| [frontend/scripts/app.js](file:///d:/YT/Crawler/frontend/scripts/app.js) | Add "scheduled" tag in name cell for dashboard table | Line 147–185 area |
-| [frontend/styles/styles.css](file:///d:/YT/Crawler/frontend/styles/styles.css) (or `<style>` blocks) | Add `.running-now-badge`, `@keyframes pulse-badge`, `.sched-tag` | New CSS rules |
-| [frontend/pages/crawls.html](file:///d:/YT/Crawler/frontend/pages/crawls.html), [frontend/scripts/schedules.js](file:///d:/YT/Crawler/frontend/scripts/schedules.js), [frontend/scripts/app.js](file:///d:/YT/Crawler/frontend/scripts/app.js), [frontend/scripts/reports.js](file:///d:/YT/Crawler/frontend/scripts/reports.js) | Replace unsafe dynamic `innerHTML` interpolation with DOM APIs or escaped values; validate dynamic URLs | All dynamic rendering paths |
+| [backend/services/schedule_manager.py](../../backend/services/schedule_manager.py) | Add atomic one-time schedule claim/dispatch state, `run_at`/`automatic_dispatched` persistence, duplicate-run rejection, terminal-state updates, and separate automatic/manual claim rules | Create/update/claim methods |
+| [backend/api/server.py](../../backend/api/server.py) | Update the scheduler loop to claim once, retain one-time schedules, set `next_run_at = None`, and never dispatch a completed one-time schedule again | `_schedule_checker_loop()` |
+| [backend/api/server.py](../../backend/api/server.py) | Update `Run Now` to use the same atomic claim path, retain the schedule, and return `409` for an already-active run | `run_schedule_now()` |
+| [backend/api/server.py](../../backend/api/server.py) | Validate and pass the one-time `run_at` and browser `timezone` fields for schedule create/update; retain cron fields only for legacy records | `ScheduleCreateRequest`, create/update routes |
+| [backend/api/server.py](../../backend/api/server.py) | Add `limit` param + `schedule_enabled` enrichment to `GET /api/tasks` | Lines 389–391 → replace |
+| [backend/api/server.py](../../backend/api/server.py) | Add `has_active_run` enrichment to `GET /api/schedules` | Lines 543–545 → replace |
+| [frontend/scripts/schedules.js](../../frontend/scripts/schedules.js) | Filter tabs/counts by `enabled`; use `has_active_run` only for running badges and status text | Lines 90–94, 98–102 |
+| [frontend/scripts/schedules.js](../../frontend/scripts/schedules.js) | Add "Running Now" badge to schedule row status cell | Lines 115–142 |
+| [frontend/scripts/schedules.js](../../frontend/scripts/schedules.js) | Update Last Run cell to show "In Progress…" during active run | Lines 111–113, 128 |
+| [frontend/scripts/schedules.js](../../frontend/scripts/schedules.js) | Replace `setInterval` with adaptive-rate `armRefresh()` | Line 238 |
+| [frontend/pages/crawls.html](../../frontend/pages/crawls.html) | Add `visibleTasks` filter to hide all paused-schedule tasks while preserving manual/orphaned tasks | After fetch, before render |
+| [frontend/pages/crawls.html](../../frontend/pages/crawls.html) | Update Mode badge to show "scheduled" vs "manual" | Line 591 |
+| [frontend/scripts/app.js](../../frontend/scripts/app.js) | Slice `allTasks` to 5 for table, keep full array for stats | Lines 99–108 |
+| [frontend/scripts/app.js](../../frontend/scripts/app.js) | Add "scheduled" tag in name cell for dashboard table | Line 147–185 area |
+| [frontend/styles/styles.css](../../frontend/styles/styles.css) (or `<style>` blocks) | Add `.running-now-badge`, `@keyframes pulse-badge`, `.sched-tag` | New CSS rules |
+| [frontend/pages/crawls.html](../../frontend/pages/crawls.html), [frontend/scripts/schedules.js](../../frontend/scripts/schedules.js), [frontend/scripts/app.js](../../frontend/scripts/app.js), [frontend/scripts/reports.js](../../frontend/scripts/reports.js) | Replace unsafe dynamic `innerHTML` interpolation with DOM APIs or escaped values; validate dynamic URLs | All dynamic rendering paths |
 
 ---
 
@@ -722,7 +722,7 @@ The API and storage tests must verify this contract before the visibility change
 
 ### Step 1 — Backend: Enrich `GET /api/tasks`
 
-Open [backend/api/server.py](file:///d:/YT/Crawler/backend/api/server.py), find the route at line 389:
+Open [backend/api/server.py](../../backend/api/server.py), find the route at line 389:
 
 ```python
 @app.get("/api/tasks")
@@ -803,7 +803,7 @@ def list_schedules():
 
 ### Step 3 — Frontend: `schedules.js` — Full Rewrite of Key Functions
 
-Open [frontend/scripts/schedules.js](file:///d:/YT/Crawler/frontend/scripts/schedules.js).
+Open [frontend/scripts/schedules.js](../../frontend/scripts/schedules.js).
 
 **3A: Replace `updateCounts()` function** (lines 90–94):
 ```javascript
@@ -914,7 +914,7 @@ function armRefresh() {
 armRefresh();
 ```
 
-**3G: Add CSS for `.running-now-badge`** — add to the `<style>` block inside [schedules.html](file:///d:/YT/Crawler/frontend/pages/schedules.html) (before `</style>`, around line 90):
+**3G: Add CSS for `.running-now-badge`** — add to the `<style>` block inside [schedules.html](../../frontend/pages/schedules.html) (before `</style>`, around line 90):
 ```css
 .running-now-badge {
     display: inline-flex;
@@ -943,7 +943,7 @@ armRefresh();
 
 ### Step 4 — Frontend: `crawls.html` — Filter All Paused-Schedule Tasks
 
-Open [frontend/pages/crawls.html](file:///d:/YT/Crawler/frontend/pages/crawls.html).
+Open [frontend/pages/crawls.html](../../frontend/pages/crawls.html).
 
 Find the `fetchAndRender()` function in the `<script>` block. Locate the section where tasks are fetched and passed to the render function.
 
@@ -980,7 +980,7 @@ const tasks = allTasks.filter(task =>
 
 ### Step 5 — Frontend: `app.js` — Dashboard 5-Recent Cap
 
-Open [frontend/scripts/app.js](file:///d:/YT/Crawler/frontend/scripts/app.js).
+Open [frontend/scripts/app.js](../../frontend/scripts/app.js).
 
 **Replace the `fetchTasks()` function** (lines 99–108):
 

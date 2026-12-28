@@ -1,0 +1,56 @@
+# Git & CI
+.git/
+.github/
+.gitignore
+.gitattributes
+
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Virtual environments & caches
+venv/
+.venv/
+crawl/
+env/
+.uv-cache/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Runtime data & generated outputs
+data/
+output/
+crawl_state.json
+tasks.json
+*.log
+logs/
+*.db
+*.sqlite
+*.sqlite3
+*.pid
+*.tmp
+*.bak
+
+# Docs & tests (not needed in runtime image)
+tests/
+docs/
+Report.md
+CHANGELOG.md
+CONTRIBUTING.md
+SECURITY.md
+README.md
+
+
+# IDE & OS files
+.vscode/
+.idea/
+node_modules/
+.DS_Store
+Thumbs.db
+desktop.ini
