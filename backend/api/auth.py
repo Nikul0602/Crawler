@@ -79,6 +79,10 @@ def configured_token() -> str:
     return os.getenv("CRAWLMASTER_TOKEN", "").strip()
 
 
+def demo_mode_enabled() -> bool:
+    return os.getenv("CRAWLMASTER_DEMO_MODE", "").strip().lower() in {"1", "true", "yes"}
+
+
 def bearer_token_from_request(request: Request) -> str:
     authorization = request.headers.get("authorization", "")
     scheme, _, value = authorization.partition(" ")

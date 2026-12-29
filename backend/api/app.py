@@ -14,9 +14,10 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from backend.api.auth import configured_token, is_authenticated, same_origin_request
+from backend.api.auth import configured_token, demo_mode_enabled, is_authenticated, same_origin_request
 from backend.api.routes import router
 from backend.paths import CHECKPOINTS_DIR, DATA_DIR, FRONTEND_DIR, OUTPUT_DIR
+from backend.services.demo_seed import seed_demo_data
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,10 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         if path in PUBLIC_HEALTH_PATHS:
             return await call_next(request)
         token_configured = bool(configured_token())
+        demo_mode = demo_mode_enabled()
+        is_safe_method = request.method in {"GET", "HEAD", "OPTIONS"}
         is_login = path in {"/api/auth/login", "/login"}
+        is_auth_status = path == "/api/auth/status"
         client_id = request.client.host if request.client else "unknown"
         if path == "/api/auth/login" and request.method == "POST":
             if not _login_rate_limiter.allow(client_id):
@@ -68,12 +72,18 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         elif path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             if not _write_rate_limiter.allow(client_id):
                 return JSONResponse({"detail": "Write rate limit exceeded"}, status_code=429)
-        if token_configured and not is_login and path.startswith("/api/"):
-            if not is_authenticated(request):
-                return JSONResponse({"detail": "Authentication required"}, status_code=401)
-            if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.headers.get("authorization") and not request.headers.get("x-requested-with") and not same_origin_request(request):
-                return JSONResponse({"detail": "CSRF protection rejected the request"}, status_code=403)
-        if token_configured and not is_login and path in {"/", "/crawls", "/reports", "/schedules", "/settings"} and not is_authenticated(request):
+        if path.startswith("/api/") and not is_login and not is_auth_status:
+            if (token_configured or demo_mode) and not (demo_mode and is_safe_method):
+                if not is_authenticated(request):
+                    detail = (
+                        "Read-only demo mode — sign in to make changes."
+                        if demo_mode
+                        else "Authentication required"
+                    )
+                    return JSONResponse({"detail": detail}, status_code=401)
+                if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.headers.get("authorization") and not request.headers.get("x-requested-with") and not same_origin_request(request):
+                    return JSONResponse({"detail": "CSRF protection rejected the request"}, status_code=403)
+        if token_configured and not demo_mode and not is_login and path in {"/", "/crawls", "/reports", "/schedules", "/settings"} and not is_authenticated(request):
             return RedirectResponse("/login", status_code=307)
         response = await call_next(request)
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -92,6 +102,11 @@ async def lifespan(app: FastAPI):
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
+    if demo_mode_enabled():
+        try:
+            seed_demo_data(server.task_manager, OUTPUT_DIR)
+        except Exception:
+            logger.exception("Demo seed failed at startup")
     settings = server.settings_manager._load_raw()
     server.task_manager.cleanup(retention_days=int(settings.get("task_retention_days", 30)), retention_max=int(settings.get("task_retention_max", 500)))
     server.scheduler.reset_for_startup(asyncio.get_running_loop())

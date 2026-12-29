@@ -9,6 +9,7 @@ from backend.api.auth import (
     configured_token,
     cookie_should_be_secure,
     create_session,
+    demo_mode_enabled,
     is_authenticated,
     same_origin_request,
     session_ttl_seconds,
