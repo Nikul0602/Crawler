@@ -12,7 +12,7 @@ document.getElementById('login-form').addEventListener('submit', async (event) =
       body: { token },
     });
     if (data && data.authenticated) {
-      window.location.href = '/';
+      window.location.href = '/dashboard';
       return;
     }
   } catch (err) {

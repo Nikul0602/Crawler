@@ -157,6 +157,20 @@ def test_dns_resolution_rejects_private_rebinding_result(monkeypatch):
         raise AssertionError("private DNS result was accepted")
 
 
+def test_home_page_is_public_and_dashboard_requires_auth(api, monkeypatch):
+    server, *_ = api
+    monkeypatch.setenv("CRAWLMASTER_TOKEN", "test-token")
+    client = TestClient(server.app)
+
+    home = client.get("/", follow_redirects=False)
+    assert home.status_code == 200
+    assert "Start Crawl" in home.text
+
+    dashboard = client.get("/dashboard", follow_redirects=False)
+    assert dashboard.status_code == 307
+    assert dashboard.headers["location"] == "/login"
+
+
 def test_read_only_demo_mode_allows_reads_and_blocks_mutations(api, monkeypatch):
     server, *_ = api
     monkeypatch.setenv("CRAWLMASTER_TOKEN", "demo-secret")
@@ -172,7 +186,7 @@ def test_read_only_demo_mode_allows_reads_and_blocks_mutations(api, monkeypatch)
     }
 
     # Dashboard pages and GET APIs stay browsable without login.
-    for page in ("/", "/crawls", "/reports", "/schedules", "/settings"):
+    for page in ("/", "/dashboard", "/crawls", "/reports", "/schedules", "/settings"):
         res = client.get(page, follow_redirects=False)
         assert res.status_code == 200, (page, res.status_code)
     assert client.get("/api/tasks").status_code == 200
