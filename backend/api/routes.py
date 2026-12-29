@@ -310,7 +310,7 @@ def _html(filename: str) -> str:
     with open(path, "r", encoding="utf-8") as file: return file.read()
 
 
-for _path, _file in (("/login", "login.html"), ("/", "index.html"), ("/crawls", "crawls.html"), ("/reports", "reports.html"), ("/schedules", "schedules.html"), ("/settings", "settings.html")):
+for _path, _file in (("/login", "login.html"), ("/", "home.html"), ("/dashboard", "index.html"), ("/crawls", "crawls.html"), ("/reports", "reports.html"), ("/schedules", "schedules.html"), ("/settings", "settings.html")):
     router.add_api_route(_path, lambda filename=_file: _html(filename), methods=["GET"], response_class=HTMLResponse)
 
 

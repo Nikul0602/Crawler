@@ -210,7 +210,8 @@ Open `http://localhost:8000`.
 
 | Route | Purpose |
 |---|---|
-| `/` | Start crawls and view dashboard statistics |
+| `/` | Public home page highlighting features, pipeline, and security |
+| `/dashboard` | Start crawls and view dashboard statistics |
 | `/crawls` | Filter tasks, inspect status, cancel, and re-run crawls |
 | `/reports` | Browse reports, pages, contacts, SEO, and downloads |
 | `/schedules` | Create, edit, delete, and run one-time scheduled crawls (`Asia/Kolkata` timezone) |

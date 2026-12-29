@@ -45,6 +45,24 @@ def test_cleanup_removes_old_terminal_tasks_but_keeps_active(tmp_path):
     assert manager.get_task(active) is not None
 
 
+def test_report_manager_skips_empty_directories(tmp_path, monkeypatch):
+    import backend.services.report_manager as report_manager_module
+    from backend.services.report_manager import ReportManager
+
+    output_dir = tmp_path / "output"
+    (output_dir / "empty.example").mkdir(parents=True)
+    real_dir = output_dir / "real.example"
+    real_dir.mkdir(parents=True)
+    (real_dir / "summary.json").write_text(
+        json.dumps({"domain": "real.example", "total_pages_crawled": 2, "crawl_finished": "2026-12-26T00:00:00"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(report_manager_module, "OUTPUT_DIR", output_dir)
+
+    summaries = ReportManager().get_all_summaries()
+    assert [s["domain"] for s in summaries] == ["real.example"]
+
+
 def test_corrupt_json_is_preserved(tmp_path):
     path = tmp_path / "tasks.json"
     path.write_text("{not valid json", encoding="utf-8")

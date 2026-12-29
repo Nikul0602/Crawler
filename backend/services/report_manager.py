@@ -133,6 +133,10 @@ class ReportManager:
             if domain.startswith("_"):
                 continue
 
+            # Skip empty/incomplete folders that have no report files yet.
+            if not (report_dir / "summary.json").is_file() and not (report_dir / "data.json").is_file():
+                continue
+
             summary = self._read_summary_fast(report_dir)
             if summary is None:
                 summary = self._read_summary_compat(report_dir)

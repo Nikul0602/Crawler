@@ -111,7 +111,7 @@ def _assert_no_xss(page):
 
 
 def test_dashboard_5_rows_with_10_tasks_stats_10(page, live_server):
-    _goto(page, live_server["base"] + "/")
+    _goto(page, live_server["base"] + "/dashboard")
     page.wait_for_function("document.querySelectorAll('#tasks-table-body tr').length > 0")
     page.wait_for_function("document.getElementById('stat-total-crawls').textContent.trim() === '10'")
     assert page.locator("#tasks-table-body tr").count() == 5
@@ -232,7 +232,7 @@ def test_invalid_url_shows_field_error_and_red_toast(page, live_server):
     dialogs = []
     page.on("dialog", lambda d: dialogs.append(d.message))
 
-    _goto(page, live_server["base"] + "/")
+    _goto(page, live_server["base"] + "/dashboard")
     page.wait_for_selector("#url-input")
 
     # Enter an invalid URL that fails server-side URL validation
@@ -268,7 +268,7 @@ def test_invalid_url_shows_field_error_and_red_toast(page, live_server):
 
 
 def test_toast_dismiss_and_api_error_helpers(page, live_server):
-    _goto(page, live_server["base"] + "/")
+    _goto(page, live_server["base"] + "/dashboard")
 
     result = page.evaluate("""() => {
         const t1 = showToast('Success msg', 'success', 0);
@@ -290,8 +290,26 @@ def test_toast_dismiss_and_api_error_helpers(page, live_server):
     assert page.locator(".toast.toast-success").count() == 0
 
 
-def test_api_fetch_redirects_on_401(page, live_server):
+def test_home_page_start_crawl_navigates_to_dashboard(page, live_server):
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
     _goto(page, live_server["base"] + "/")
+    assert "CrawlMaster" in page.title()
+    assert page.locator("#features").is_visible()
+    scroll_info = page.evaluate("""() => {
+        const s = getComputedStyle(document.body);
+        return { overflowY: s.overflowY, scrollHeight: document.documentElement.scrollHeight, clientHeight: document.documentElement.clientHeight };
+    }""")
+    assert scroll_info["overflowY"] != "hidden"
+    assert scroll_info["scrollHeight"] > scroll_info["clientHeight"]
+    page.locator('a[href="/dashboard"]').first.click()
+    page.wait_for_url(lambda url: url.endswith("/dashboard"))
+    page.wait_for_selector("#url-input")
+    assert errors == []
+
+
+def test_api_fetch_redirects_on_401(page, live_server):
+    _goto(page, live_server["base"] + "/dashboard")
     # Mock a 401 response for /api/tasks
     page.route("**/api/mock-401", lambda route: route.fulfill(
         status=401,
