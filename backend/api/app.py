@@ -83,7 +83,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
                     return JSONResponse({"detail": detail}, status_code=401)
                 if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.headers.get("authorization") and not request.headers.get("x-requested-with") and not same_origin_request(request):
                     return JSONResponse({"detail": "CSRF protection rejected the request"}, status_code=403)
-        if token_configured and not demo_mode and not is_login and path in {"/", "/crawls", "/reports", "/schedules", "/settings"} and not is_authenticated(request):
+        if token_configured and not demo_mode and not is_login and path in {"/dashboard", "/crawls", "/reports", "/schedules", "/settings"} and not is_authenticated(request):
             return RedirectResponse("/login", status_code=307)
         response = await call_next(request)
         response.headers.setdefault("X-Frame-Options", "DENY")

@@ -10,5 +10,5 @@ def _serve(filename: str) -> str:
         return file.read()
 
 
-for _path, _filename in (("/login", "login.html"), ("/", "index.html"), ("/crawls", "crawls.html"), ("/reports", "reports.html"), ("/schedules", "schedules.html"), ("/settings", "settings.html")):
+for _path, _filename in (("/login", "login.html"), ("/", "home.html"), ("/dashboard", "index.html"), ("/crawls", "crawls.html"), ("/reports", "reports.html"), ("/schedules", "schedules.html"), ("/settings", "settings.html")):
     router.add_api_route(_path, lambda filename=_filename: _serve(filename), methods=["GET"], response_class=HTMLResponse)
